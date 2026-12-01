@@ -180,6 +180,7 @@ python -m pytest tests/ -q        # 527 项
 | `config.yaml` | 运行配置：`stockx.data` 路径与 M1–M8 模块开关、哲学家筛选器启用项（由 `stockx/config.py` 加载，`is_module_enabled` / `is_filter_enabled` 对未声明键 fail-closed） | 配置 |
 | `requirements.txt` | Python 依赖清单（pandas / duckdb / requests / akshare / pytdx 等），`pip install -r` 的唯一来源 | 配置 |
 | `.env` | 本地密钥与运行期环境变量（webhook、数据源 token 等），**不入版本库**；消费方经环境变量读取，代码内禁止硬编码密钥 | 配置·本地 |
+| `.gitignore` | 版本库忽略规则：排除 `.env` / `data/`（含 duckdb 与 `llm_config.json`）/ `.venv` / `external` / `TradingAgents-astock` / `.trae/skills` / 缓存与日志，只入库源码、测试、文档与 `config.yaml` | 工程治理 |
 
 ### 7.2 自检与评估工具（根目录 `_` 前缀，历史命名保留）
 
