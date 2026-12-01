@@ -1,0 +1,65 @@
+# ─── Python ───────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+
+# ─── 虚拟环境 ──────────────────────────────────────────────
+.venv/
+venv/
+env/
+ENV/
+
+# ─── 敏感配置（密钥 / Token）──────────────────────────────
+.env
+.env.*
+!.env.example
+data/llm_config.json
+*.pem
+*.key
+
+# ─── 本地数据与数据库（体积大，不入库）───────────────────
+data/
+*.duckdb
+*.duckdb.wal
+*.db
+*.sqlite
+*.sqlite3
+
+# ─── 第三方外部仓库（各自独立版本控制）───────────────────
+external/
+TradingAgents-astock/
+
+# ─── IDE / 工具缓存 ───────────────────────────────────────
+.trae/skills/
+.cache/
+.vscode/
+.idea/
+Microsoft/
+.claude/
+*.swp
+*.swo
+
+# ─── 日志与临时产物 ───────────────────────────────────────
+*.log
+*.tmp
+*.bak
+*.orig
+_*.txt
+_*.json
+
+# ─── 系统文件 ─────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini

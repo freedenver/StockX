@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<!--
+  dashboard_web/index.html — StockX 推荐股票池前端单页
+
+  【01 模块定位】
+    层归属：应用层·展示出口，纯静态单页，不写库、不判定选股。
+    上游依赖：后端 dashboard.py（同源提供页面与 JSON 接口）；图表用 ECharts 5.5.1 CDN。
+    下游引用：由 dashboard.py 的 `/` 路由直接返回本文件字节（每次请求读盘，改完刷新即生效）。
+    一句话原则：**页面只负责「取 JSON → 渲染 → 交互」，任何口径计算都不在这里做。**
+
+  【02 数据来源】全部同源 GET，失败统一 {ok:false,error}
+    /api/dates                     日期下拉框（含当日条数与股票数）
+    /api/recommendations?date=&q=  主表格（另支持 symbol 与 limit）
+    /api/stock/<symbol>            个股弹层（basic / metrics / kline / fund_flow / forecast / pool_history / ths_url）
+
+  【03 交互结构】
+    主表格：按日期下拉 + 关键词输入（防抖 350ms）+ 逻辑标签页（A/B/C 三套选股逻辑）筛选；
+    点行打开弹层，弹层四个页签：K 线（MA5/20/60 + 支撑压力虚线 + 成交量）/ 大资金流向（主力/超大单/大单 + 累计曲线）/ 价格预判 / 推荐历史。
+
+  【04 关键口径】
+    - 外链按钮只消费后端 `d.ths_url`，前端不再自算 marketId（映射唯一真相源在 dashboard.py 的 `_THS_*` 常量区）；
+    - `window.open` 返回 null 表示被浏览器拦截，此时弹提示并给出可手动打开的 URL；
+    - K 线红涨绿跌：itemStyle color=#ef4444（涨）/ color0=#22c55e（跌），与 A 股习惯一致；
+    - 资金流：`fund_flow` 数组的 `*_amount` 是**元**（后端原样透出），`renderFlow` 里除 1e8 转亿元；
+      而 `forecast.fund.main_5d_yi` / `main_20d_yi` 后端已是亿元，前端直接显示，不可再除。
+
+  【05 限制与已知缺陷】
+    - ECharts 走 CDN，离线时图表空白（表格与数值仍可用）；
+    - 无鉴权、无分页，`limit` 由后端控制（默认 500 行），推荐池过大时表格会很长。
+
+  【06 维护指引】
+    - 改字段展示 → 同步 renderTable / renderDetail 的列与 metrics 卡片，并核对后端是否已输出该字段；
+    - 改接口 → 先改 dashboard.py，再改本文件的 api() 调用路径；
+    - 改动后无需重启后端（HTML 每请求读盘），浏览器刷新即可。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>StockX 推荐股票池</title>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+<style>
+:root{
+  --bg:#0b1220; --panel:#121b2c; --panel2:#16223a; --line:#22304d;
+  --text:#e6edf7; --muted:#8b9bb4; --accent:#3b82f6; --up:#ef4444; --down:#22c55e;
+  --warn:#f59e0b; --chip:#1e2a44;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 "Microsoft YaHei","Segoe UI",Arial,sans-serif}
+header{position:sticky;top:0;z-index:10;background:rgba(11,18,32,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.bar{max-width:1680px;margin:0 auto;padding:14px 20px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+h1{font-size:18px;margin:0;letter-spacing:.5px}
+h1 span{color:var(--accent)}
+.controls{margin-left:auto;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+select,input,button{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 12px;font-size:13px;outline:none}
+input{width:230px}
+button{cursor:pointer;transition:.15s}
+button:hover{border-color:var(--accent);color:#fff}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+main{max-width:1680px;margin:0 auto;padding:18px 20px 60px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:16px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 16px}
+.stat .k{color:var(--muted);font-size:12px}
+.stat .v{font-size:22px;font-weight:700;margin-top:2px}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.tab{padding:7px 14px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--muted);cursor:pointer;font-size:13px}
+.tab.active{background:var(--accent);border-color:var(--accent);color:#fff}
+.tablewrap{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:auto}
+table{border-collapse:collapse;width:100%;white-space:nowrap;font-size:13px}
+thead th{position:sticky;top:0;background:var(--panel2);color:var(--muted);font-weight:600;text-align:right;padding:10px 12px;border-bottom:1px solid var(--line);z-index:1}
+thead th.l,thead th.rl{text-align:left}
+tbody td{padding:9px 12px;text-align:right;border-bottom:1px solid rgba(34,48,77,.6)}
+tbody td.l{text-align:left}
+tbody tr{cursor:pointer}
+tbody tr:hover{background:rgba(59,130,246,.08)}
+.sym{color:#9ecbff;font-family:Consolas,monospace}
+.logic{display:inline-block;padding:1px 8px;border-radius:6px;background:var(--chip);font-size:12px}
+.logic.A{color:#93c5fd;border:1px solid #1d4ed8}
+.logic.B{color:#c4b5fd;border:1px solid #6d28d9}
+.logic.C{color:#fca5a5;border:1px solid #b91c1c}
+.logic.X{color:#fbbf24;border:1px solid #d97706}
+.logic.U{color:#86efac;border:1px solid #15803d}
+.up{color:var(--up)} .down{color:var(--down)}
+.empty{padding:40px;text-align:center;color:var(--muted)}
+.modal{position:fixed;inset:0;z-index:50;display:none}
+.modal.open{display:block}
+.mask{position:absolute;inset:0;background:rgba(2,6,16,.72)}
+.panel{position:relative;max-width:1180px;margin:3vh auto;max-height:94vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:0 24px 80px rgba(0,0,0,.5)}
+.phead{position:sticky;top:0;z-index:2;background:var(--panel);border-bottom:1px solid var(--line);padding:16px 20px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.phead h2{margin:0;font-size:20px}
+.phead .sym{font-size:15px}
+.badges{display:flex;gap:8px;flex-wrap:wrap}
+.badge{padding:2px 10px;border-radius:999px;background:var(--chip);font-size:12px;color:var(--muted)}
+.badge.st{background:#7f1d1d;color:#fecaca}
+.phead .actions{margin-left:auto;display:flex;gap:8px}
+.pbody{padding:18px 20px 26px}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:10px;margin-bottom:18px}
+.metric{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.metric .k{color:var(--muted);font-size:12px}
+.metric .v{font-size:17px;font-weight:700;margin-top:2px}
+.dtabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.dtab{padding:7px 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:var(--muted);cursor:pointer}
+.dtab.active{background:var(--accent);border-color:var(--accent);color:#fff}
+.pane{display:none}
+.pane.active{display:block}
+#klineChart{height:520px;width:100%}
+#flowChart{height:430px;width:100%}
+.fc{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px}
+.fc .metric .v{font-size:18px}
+.notes{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px 16px}
+.notes li{margin:6px 0;color:#c7d5ea}
+.notes li::marker{color:var(--accent)}
+.disclaimer{color:var(--muted);font-size:12px;margin-top:10px}
+.levels{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px}
+.levels th,.levels td{border-bottom:1px solid rgba(34,48,77,.6);padding:8px 10px;text-align:left}
+.levels th{color:var(--muted);font-weight:600}
+.loading{position:fixed;right:22px;bottom:22px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 16px;color:var(--muted);display:none;z-index:80}
+.loading.show{display:block}
+.err{color:#fecaca}
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <h1>StockX <span>推荐股票池</span></h1>
+    <div class="controls">
+      <select id="dateSel" title="按推荐日期筛选"></select>
+      <input id="search" placeholder="代码 / 名称 / 选股逻辑" />
+      <button id="btnReset">重置</button>
+      <button id="btnRefresh" class="primary">刷新</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <div class="stats" id="stats"></div>
+  <div class="tabs" id="logicTabs"></div>
+  <div class="tablewrap">
+    <table>
+      <thead>
+        <tr>
+          <th class="rl">推荐日</th><th class="rl">逻辑</th><th class="rl">代码</th><th class="rl">名称</th>
+          <th>现价</th><th class="rl">买入区间</th><th>止损</th><th>目标1</th><th>目标2</th><th>盈亏比</th>
+          <th>PE</th><th>PE分位</th><th>股息率</th><th>ROE</th><th>总股本</th><th>EPS</th><th>BPS</th><th>评分</th>
+        </tr>
+      </thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+</main>
+
+<div class="modal" id="modal">
+  <div class="mask" data-close></div>
+  <div class="panel">
+    <div class="phead">
+      <div>
+        <h2 id="dName">-</h2>
+        <div class="badges" id="dBadges"></div>
+      </div>
+      <div class="actions">
+        <button id="btnExternal">同花顺</button>
+        <button data-close>关闭</button>
+      </div>
+    </div>
+    <div class="pbody">
+      <div class="metrics" id="dMetrics"></div>
+      <div class="dtabs" id="dTabs">
+        <div class="dtab active" data-pane="paneK">K 线</div>
+        <div class="dtab" data-pane="paneFlow">大资金流向</div>
+        <div class="dtab" data-pane="paneFc">价格预判</div>
+        <div class="dtab" data-pane="paneHist">推荐历史</div>
+      </div>
+      <div class="pane active" id="paneK"><div id="klineChart"></div></div>
+      <div class="pane" id="paneFlow"><div id="flowChart"></div></div>
+      <div class="pane" id="paneFc">
+        <div class="fc" id="fcCards"></div>
+        <div class="notes"><ul id="fcNotes"></ul><div class="disclaimer" id="fcDisc"></div></div>
+        <table class="levels" id="fcLevels"></table>
+      </div>
+      <div class="pane" id="paneHist">
+        <div class="tablewrap"><table>
+          <thead><tr><th class="rl">推荐日</th><th class="rl">逻辑</th><th>推荐价</th><th class="rl">买入区间</th><th>止损</th><th>目标1</th><th>目标2</th><th>PE</th><th>PE分位</th><th>股息率</th><th>ROE</th></tr></thead>
+          <tbody id="dHistBody"></tbody>
+        </table></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="loading" id="loading">加载中…</div>
+
+<script>
+/* 全局状态：rows=当前表格数据，dates=日期下拉，logic=当前逻辑页签（空=全部），detail=当前个股详情 */
+const state = { rows: [], dates: [], date: '', q: '', logic: '', detail: null };
+/* ECharts 实例句柄：切换页签只 resize，关闭弹层时 dispose，避免重复 init 泄漏 */
+const charts = { k: null, flow: null };
+
+/* 渲染工具：nf=定小数、pct=百分数、yi=亿元、cls=涨跌配色（红涨绿跌） */
+const $ = (id) => document.getElementById(id);
+const nf = (v, d = 2) => (v === null || v === undefined || isNaN(v)) ? '-' : Number(v).toFixed(d);
+const pct = (v, d = 2) => (v === null || v === undefined || isNaN(v)) ? '-' : Number(v).toFixed(d) + '%';
+const yi = (v, d = 2) => (v === null || v === undefined || isNaN(v)) ? '-' : (Number(v) >= 0 ? '' : '') + Number(v).toFixed(d) + '亿';
+const money = (v) => (v === null || v === undefined || isNaN(v)) ? '-' : Number(v).toFixed(2);
+const cls = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : '');
+
+function showLoading(on, text) {
+  const el = $('loading');
+  if (text) el.textContent = text;
+  el.classList.toggle('show', !!on);
+}
+
+async function api(url) {
+  const res = await fetch(url);
+  const data = await res.json();
+  if (!res.ok || data.ok === false) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+
+async function loadDates() {
+  const data = await api('/api/dates');
+  state.dates = data.dates || [];
+  const sel = $('dateSel');
+  sel.innerHTML = '<option value="">全部日期</option>' +
+    state.dates.map(d => `<option value="${d.rec_date}">${d.rec_date}（${d.rows_n}条/${d.stocks_n}只）</option>`).join('');
+  if (state.date) sel.value = state.date;
+}
+
+async function loadRows() {
+  const qs = new URLSearchParams();
+  if (state.date) qs.set('date', state.date);
+  if (state.q) qs.set('q', state.q);
+  const data = await api('/api/recommendations?' + qs.toString());
+  state.rows = data.rows || [];
+  render();
+}
+
+function render() {
+  renderStats();
+  renderTabs();
+  renderTable();
+}
+
+function renderStats() {
+  const rows = state.rows;
+  const symbols = new Set(rows.map(r => r.symbol));
+  const logics = new Set(rows.map(r => r.logic_code));
+  const latest = state.date || (state.dates[0] ? state.dates[0].rec_date : '-');
+  const avgRR = rows.length ? rows.reduce((a, r) => a + (Number(r.risk_reward) || 0), 0) / rows.length : 0;
+  const pe = rows.map(r => Number(r.pe_ttm)).filter(v => v > 0);
+  const avgPE = pe.length ? pe.reduce((a, b) => a + b, 0) / pe.length : 0;
+  $('stats').innerHTML = `
+    <div class="stat"><div class="k">当前推荐日</div><div class="v">${latest}</div></div>
+    <div class="stat"><div class="k">推荐记录</div><div class="v">${rows.length}</div></div>
+    <div class="stat"><div class="k">覆盖股票</div><div class="v">${symbols.size}</div></div>
+    <div class="stat"><div class="k">启用逻辑</div><div class="v">${logics.size}</div></div>
+    <div class="stat"><div class="k">平均盈亏比</div><div class="v">${nf(avgRR, 2)}</div></div>
+    <div class="stat"><div class="k">平均 PE</div><div class="v">${nf(avgPE, 1)}</div></div>`;
+}
+
+function renderTabs() {
+  const codes = Array.from(new Set(state.rows.map(r => r.logic_code))).sort();
+  const names = {};
+  state.rows.forEach(r => { names[r.logic_code] = r.logic_text || r.logic_code; });
+  const items = [{ code: '', label: '全部' }].concat(codes.map(c => ({ code: c, label: c + ' · ' + (names[c] || '') })));
+  $('logicTabs').innerHTML = items.map(it =>
+    `<div class="tab ${state.logic === it.code ? 'active' : ''}" data-logic="${it.code}">${it.label}</div>`).join('');
+  $('logicTabs').querySelectorAll('.tab').forEach(el => {
+    el.onclick = () => { state.logic = el.dataset.logic; renderTabs(); renderTable(); };
+  });
+}
+
+function renderTable() {
+  const rows = state.rows.filter(r => !state.logic || r.logic_code === state.logic);
+  const tb = $('tbody');
+  if (!rows.length) {
+    tb.innerHTML = `<tr><td colspan="18"><div class="empty">暂无推荐记录。可执行 <code>python -m stockx.recommend_pool --apply</code> 生成。</div></td></tr>`;
+    return;
+  }
+  tb.innerHTML = rows.map(r => `
+    <tr data-symbol="${r.symbol}">
+      <td class="l">${r.rec_date || '-'}</td>
+      <td class="l"><span class="logic ${r.logic_code}">${r.logic_code}</span></td>
+      <td class="l sym">${r.symbol}</td>
+      <td class="l">${r.name || '-'}</td>
+      <td>${nf(r.price, 2)}</td>
+      <td class="l">${nf(r.entry_low, 2)} ~ ${nf(r.entry_high, 2)}</td>
+      <td class="down">${nf(r.stop_loss, 2)}</td>
+      <td class="up">${nf(r.target1, 2)}</td>
+      <td class="up">${nf(r.target2, 2)}</td>
+      <td>${nf(r.risk_reward, 2)}</td>
+      <td>${nf(r.pe_ttm, 1)}</td>
+      <td>${nf(r.pe_pct, 1)}</td>
+      <td>${nf(r.div_yield, 2)}%</td>
+      <td>${nf(r.roe, 1)}%</td>
+      <td>${nf(r.total_shares, 2)}</td>
+      <td>${nf(r.eps, 3)}</td>
+      <td>${nf(r.bps, 2)}</td>
+      <td>${nf(r.score, 1)}</td>
+    </tr>`).join('');
+  tb.querySelectorAll('tr[data-symbol]').forEach(tr => {
+    tr.onclick = () => openDetail(tr.dataset.symbol);
+  });
+}
+
+function openModal() { $('modal').classList.add('open'); document.body.style.overflow = 'hidden'; }
+function closeModal() {
+  $('modal').classList.remove('open'); document.body.style.overflow = '';
+  if (charts.k) { charts.k.dispose(); charts.k = null; }
+  if (charts.flow) { charts.flow.dispose(); charts.flow = null; }
+  state.detail = null;
+}
+
+async function openDetail(symbol) {
+  openModal();
+  $('dName').textContent = '加载中…';
+  $('dBadges').innerHTML = '';
+  $('dMetrics').innerHTML = '';
+  $('dHistBody').innerHTML = '';
+  $('fcCards').innerHTML = '';
+  $('fcNotes').innerHTML = '';
+  $('fcLevels').innerHTML = '';
+  showLoading(true, '加载个股详情…');
+  try {
+    const data = await api('/api/stock/' + symbol);
+    state.detail = data;
+    renderDetail(data);
+    switchPane('paneK');
+    if (charts.k) charts.k.resize();
+  } catch (e) {
+    $('dName').textContent = '加载失败';
+    $('dBadges').innerHTML = `<span class="err">${e.message}</span>`;
+  } finally {
+    showLoading(false);
+  }
+}
+
+function renderDetail(d) {
+  const b = d.basic || {};
+  const m = d.metrics || {};
+  $('dName').textContent = (b.name || d.symbol) + ' · ' + d.symbol;
+  /* 同花顺外链：URL 由后端 ths_url 字段给出（沪 17 / 深 33 / 北交所个股页），前端不再自算 marketId。
+     window.open 返回 null = 被浏览器拦截，此时把 URL 打进提示，用户可手动复制打开。 */
+  const ths = d.ths_url || '';
+  $('btnExternal').onclick = () => {
+    if (!ths) { alert('该标的暂无同花顺外链'); return; }
+    const win = window.open(ths, '_blank');
+    if (!win) alert('浏览器拦截了新窗口，请允许本页弹窗后重试，或手动打开：\n' + ths);
+  };
+
+  const badges = [];
+  if (b.industry) badges.push(`<span class="badge">${b.industry}</span>`);
+  if (b.market) badges.push(`<span class="badge">${b.market}</span>`);
+  if (b.list_date) badges.push(`<span class="badge">上市 ${b.list_date}</span>`);
+  if (b.is_st) badges.push(`<span class="badge st">ST</span>`);
+  $('dBadges').innerHTML = badges.join('');
+
+  const chg = m.change_pct;
+  const items = [
+    ['现价', `<span class="${cls(chg)}">${nf(m.price, 2)}</span>`],
+    ['涨跌幅', `<span class="${cls(chg)}">${pct(chg)}</span>`],
+    ['PE(TTM)', nf(m.pe_ttm, 1)],
+    ['PE 分位', m.pe_pct === null ? '-' : nf(m.pe_pct, 1) + '%'],
+    ['PB', nf(m.pb, 2)],
+    ['股息率', m.div_yield === null ? '-' : nf(m.div_yield, 2) + '%'],
+    ['ROE', m.roe === null ? '-' : nf(m.roe, 2) + '%'],
+    ['总股本', m.total_shares === null ? '-' : nf(m.total_shares, 2) + '亿股'],
+    ['EPS', nf(m.eps, 3)],
+    ['BPS', nf(m.bps, 2)],
+    ['总市值', yi(m.total_mv_yi)],
+    ['流通市值', yi(m.circ_mv_yi)],
+    ['换手率', m.turnover_rate === null ? '-' : nf(m.turnover_rate, 2) + '%'],
+    ['毛利率', m.gross_margin === null ? '-' : nf(m.gross_margin, 2) + '%'],
+    ['资产负债率', m.debt_ratio === null ? '-' : nf(m.debt_ratio, 2) + '%'],
+    ['营收同比', m.revenue_growth === null ? '-' : nf(m.revenue_growth, 2) + '%'],
+    ['财报期', m.report_date || '-'],
+  ];
+  $('dMetrics').innerHTML = items.map(([k, v]) =>
+    `<div class="metric"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
+
+  renderKline(d);
+  renderFlow(d);
+  renderForecast(d);
+  renderHistory(d);
+}
+
+/* 简单移动平均：前 n-1 个点不足样本，返回 '-' 让 ECharts 断线（不插值、不补 0） */
+function maArray(closes, n) {
+  const out = [];
+  for (let i = 0; i < closes.length; i++) {
+    if (i < n - 1) { out.push('-'); continue; }
+    let s = 0;
+    for (let j = i - n + 1; j <= i; j++) s += closes[j];
+    out.push(+(s / n).toFixed(3));
+  }
+  return out;
+}
+
+/* K 线主图：蜡烛 + MA5/20/60 + 支撑压力虚线（来自后端 forecast.support/resistance），副图为成交量 */
+function renderKline(d) {
+  const k = d.kline || [];
+  if (!k.length) return;
+  const dates = k.map(x => x.date);
+  const candle = k.map(x => [x.open, x.close, x.low, x.high]);
+  const closes = k.map(x => Number(x.close));
+  const vols = k.map((x, i) => ({
+    value: x.volume,
+    itemStyle: { color: Number(x.close) >= Number(x.open) ? 'rgba(239,68,68,.55)' : 'rgba(34,197,94,.55)' }
+  }));
+  const fc = d.forecast || {};
+  const marks = [];
+  (fc.support || []).forEach(s => marks.push({ yAxis: s.price, name: s.label, lineStyle: { color: '#22c55e', type: 'dashed' } }));
+  (fc.resistance || []).forEach(s => marks.push({ yAxis: s.price, name: s.label, lineStyle: { color: '#ef4444', type: 'dashed' } }));
+
+  if (!charts.k) charts.k = echarts.init($('klineChart'));
+  charts.k.setOption({
+    backgroundColor: 'transparent',
+    animation: false,
+    legend: { top: 4, textStyle: { color: '#8b9bb4' }, data: ['K线', 'MA5', 'MA20', 'MA60'] },
+    tooltip: { trigger: 'axis', axisPointer: { type: 'cross' }, backgroundColor: '#16223a', borderColor: '#22304d', textStyle: { color: '#e6edf7' } },
+    grid: [
+      { left: 58, right: 24, top: 42, height: '58%' },
+      { left: 58, right: 24, top: '73%', height: '18%' }
+    ],
+    xAxis: [
+      { type: 'category', data: dates, boundaryGap: true, axisLine: { lineStyle: { color: '#22304d' } }, axisLabel: { color: '#8b9bb4' }, min: 'dataMin', max: 'dataMax' },
+      { type: 'category', gridIndex: 1, data: dates, axisLabel: { show: false }, axisLine: { lineStyle: { color: '#22304d' } }, min: 'dataMin', max: 'dataMax' }
+    ],
+    yAxis: [
+      { scale: true, splitLine: { lineStyle: { color: 'rgba(34,48,77,.5)' } }, axisLabel: { color: '#8b9bb4' } },
+      { scale: true, gridIndex: 1, splitLine: { show: false }, axisLabel: { color: '#8b9bb4' } }
+    ],
+    dataZoom: [
+      { type: 'inside', xAxisIndex: [0, 1], start: 40, end: 100 },
+      { type: 'slider', xAxisIndex: [0, 1], height: 18, bottom: 6, borderColor: '#22304d', textStyle: { color: '#8b9bb4' } }
+    ],
+    series: [
+      {
+        name: 'K线', type: 'candlestick', data: candle,
+        itemStyle: { color: '#ef4444', color0: '#22c55e', borderColor: '#ef4444', borderColor0: '#22c55e' },
+        markLine: { symbol: 'none', silent: true, label: { color: '#8b9bb4', fontSize: 11, formatter: (p) => p.name }, data: marks }
+      },
+      { name: 'MA5', type: 'line', data: maArray(closes, 5), smooth: true, showSymbol: false, lineStyle: { width: 1.2, color: '#fbbf24' } },
+      { name: 'MA20', type: 'line', data: maArray(closes, 20), smooth: true, showSymbol: false, lineStyle: { width: 1.2, color: '#60a5fa' } },
+      { name: 'MA60', type: 'line', data: maArray(closes, 60), smooth: true, showSymbol: false, lineStyle: { width: 1.2, color: '#c084fc' } },
+      { name: '成交量', type: 'bar', xAxisIndex: 1, yAxisIndex: 1, data: vols }
+    ]
+  }, true);
+}
+
+/* 大资金流向：主力/超大单/大单柱状（元→亿元）+ 累计主力曲线；右上角标注近 5/20 日累计（后端已为亿元） */
+function renderFlow(d) {
+  const f = d.fund_flow || [];
+  if (!f.length) return;
+  const dates = f.map(x => x.date);
+  const main = f.map(x => +(Number(x.main_amount) / 1e8).toFixed(3));
+  const sup = f.map(x => +(Number(x.super_amount) / 1e8).toFixed(3));
+  const big = f.map(x => +(Number(x.big_amount) / 1e8).toFixed(3));
+  let cum = 0;
+  const cumArr = main.map(v => (cum += v, +cum.toFixed(3)));
+  const fc = d.forecast || {};
+  const fund = fc.fund || {};
+
+  if (!charts.flow) charts.flow = echarts.init($('flowChart'));
+  charts.flow.setOption({
+    backgroundColor: 'transparent',
+    animation: false,
+    legend: { top: 4, textStyle: { color: '#8b9bb4' }, data: ['主力净流入', '超大单', '大单', '累计主力'] },
+    tooltip: { trigger: 'axis', backgroundColor: '#16223a', borderColor: '#22304d', textStyle: { color: '#e6edf7' }, valueFormatter: (v) => nf(v, 3) + ' 亿' },
+    grid: { left: 62, right: 60, top: 42, bottom: 70 },
+    xAxis: { type: 'category', data: dates, axisLine: { lineStyle: { color: '#22304d' } }, axisLabel: { color: '#8b9bb4' } },
+    yAxis: [
+      { type: 'value', name: '亿元', nameTextStyle: { color: '#8b9bb4' }, splitLine: { lineStyle: { color: 'rgba(34,48,77,.5)' } }, axisLabel: { color: '#8b9bb4' } },
+      { type: 'value', name: '累计', nameTextStyle: { color: '#8b9bb4' }, splitLine: { show: false }, axisLabel: { color: '#8b9bb4' } }
+    ],
+    dataZoom: [{ type: 'inside', start: 30, end: 100 }],
+    series: [
+      { name: '主力净流入', type: 'bar', data: main.map(v => ({ value: v, itemStyle: { color: v >= 0 ? '#ef4444' : '#22c55e' } })) },
+      { name: '超大单', type: 'bar', data: sup.map(v => ({ value: v, itemStyle: { color: v >= 0 ? 'rgba(239,68,68,.55)' : 'rgba(34,197,94,.55)' } })) },
+      { name: '大单', type: 'bar', data: big.map(v => ({ value: v, itemStyle: { color: v >= 0 ? 'rgba(245,158,11,.7)' : 'rgba(96,165,250,.7)' } })) },
+      { name: '累计主力', type: 'line', yAxisIndex: 1, data: cumArr, showSymbol: false, smooth: true, lineStyle: { color: '#c084fc', width: 2 } }
+    ],
+    graphic: [{
+      type: 'text', right: 26, top: 12,
+      style: { text: `近5日 ${nf(fund.main_5d_yi, 2)}亿 / 近20日 ${nf(fund.main_20d_yi, 2)}亿`, fill: '#8b9bb4', font: '12px Microsoft YaHei' }
+    }]
+  }, true);
+}
+
+/* 价格预判：后端技术位推演结果（趋势/置信度/支撑压力/目标/ATR/主力资金），
+   只做展示，页面不重算；末尾必须保留后端给的免责声明 */
+function renderForecast(d) {
+  const fc = d.forecast || {};
+  if (!fc.ok) {
+    $('fcCards').innerHTML = `<div class="metric"><div class="k">提示</div><div class="v">${fc.reason || '暂无预判'}</div></div>`;
+    return;
+  }
+  const sup = (fc.support && fc.support[0]) ? `${fc.support[0].label} ${nf(fc.support[0].price, 2)}` : '-';
+  const res = (fc.resistance && fc.resistance[0]) ? `${fc.resistance[0].label} ${nf(fc.resistance[0].price, 2)}` : '-';
+  const cards = [
+    ['趋势', fc.trend],
+    ['置信度', fc.confidence],
+    ['第一支撑', sup],
+    ['第一压力', res],
+    ['目标1', nf(fc.target1, 2)],
+    ['目标2', nf(fc.target2, 2)],
+    ['推演区间', `${nf(fc.range && fc.range.low, 2)} ~ ${nf(fc.range && fc.range.high, 2)}`],
+    ['ATR14', `${nf(fc.atr14, 2)}（${nf(fc.atr_pct, 2)}%）`],
+    ['MA20 偏离', fc.bias20_pct === null ? '-' : nf(fc.bias20_pct, 2) + '%'],
+    ['主力 5 日', yi(fc.fund && fc.fund.main_5d_yi)],
+    ['主力 20 日', yi(fc.fund && fc.fund.main_20d_yi)],
+    ['主力占成交', fc.fund && fc.fund.main_ratio_20d_pct === null ? '-' : nf(fc.fund && fc.fund.main_ratio_20d_pct, 2) + '%']
+  ];
+  $('fcCards').innerHTML = cards.map(([k, v]) =>
+    `<div class="metric"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
+  $('fcNotes').innerHTML = (fc.notes || []).map(n => `<li>${n}</li>`).join('');
+  $('fcDisc').textContent = fc.disclaimer || '';
+
+  const rows = [];
+  (fc.support || []).forEach(s => rows.push(['支撑', s.label, nf(s.price, 2)]));
+  (fc.resistance || []).forEach(s => rows.push(['压力', s.label, nf(s.price, 2)]));
+  $('fcLevels').innerHTML = `<thead><tr><th>类型</th><th>依据</th><th>价位</th></tr></thead><tbody>` +
+    rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('') + '</tbody>';
+}
+
+/* 推荐历史：该股票在 recommend_pool 里的全部记录（同一天可有多条不同逻辑） */
+function renderHistory(d) {
+  const h = d.pool_history || [];
+  if (!h.length) {
+    $('dHistBody').innerHTML = `<tr><td colspan="11"><div class="empty">该股票暂无推荐记录</div></td></tr>`;
+    return;
+  }
+  $('dHistBody').innerHTML = h.map(r => `
+    <tr>
+      <td class="l">${r.rec_date}</td>
+      <td class="l"><span class="logic ${r.logic_code}">${r.logic_code}</span> ${r.logic_text || ''}</td>
+      <td>${nf(r.price, 2)}</td>
+      <td class="l">${nf(r.entry_low, 2)} ~ ${nf(r.entry_high, 2)}</td>
+      <td class="down">${nf(r.stop_loss, 2)}</td>
+      <td class="up">${nf(r.target1, 2)}</td>
+      <td class="up">${nf(r.target2, 2)}</td>
+      <td>${nf(r.pe_ttm, 1)}</td>
+      <td>${nf(r.pe_pct, 1)}</td>
+      <td>${nf(r.div_yield, 2)}%</td>
+      <td>${nf(r.roe, 1)}%</td>
+    </tr>`).join('');
+}
+
+/* 页签切换：隐藏 pane 的 ECharts 尺寸为 0，切回时必须 resize 否则图表塌陷 */
+function switchPane(id) {
+  document.querySelectorAll('#dTabs .dtab').forEach(el => el.classList.toggle('active', el.dataset.pane === id));
+  document.querySelectorAll('.pane').forEach(el => el.classList.toggle('active', el.id === id));
+  if (id === 'paneK' && charts.k) setTimeout(() => charts.k.resize(), 0);
+  if (id === 'paneFlow' && charts.flow) setTimeout(() => charts.flow.resize(), 0);
+}
+
+$('dateSel').onchange = (e) => { state.date = e.target.value; loadRows(); };
+let timer = null;
+$('search').oninput = (e) => {
+  clearTimeout(timer);
+  timer = setTimeout(() => { state.q = e.target.value.trim(); loadRows(); }, 350);
+};
+$('btnReset').onclick = () => {
+  state.date = ''; state.q = ''; state.logic = '';
+  $('dateSel').value = ''; $('search').value = '';
+  loadRows();
+};
+$('btnRefresh').onclick = async () => {
+  showLoading(true, '刷新推荐池…');
+  try { await loadDates(); await loadRows(); } catch (e) { alert(e.message); } finally { showLoading(false); }
+};
+document.querySelectorAll('#dTabs .dtab').forEach(el => {
+  el.onclick = () => switchPane(el.dataset.pane);
+});
+document.querySelectorAll('[data-close]').forEach(el => { el.onclick = closeModal; });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+window.addEventListener('resize', () => {
+  if (charts.k) charts.k.resize();
+  if (charts.flow) charts.flow.resize();
+});
+
+(async function init() {
+  showLoading(true, '加载推荐池…');
+  try { await loadDates(); await loadRows(); } catch (e) {
+    $('tbody').innerHTML = `<tr><td colspan="18"><div class="empty err">${e.message}</div></td></tr>`;
+  } finally { showLoading(false); }
+})();
+</script>
+</body>
+</html>

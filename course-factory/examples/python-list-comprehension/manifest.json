@@ -1,0 +1,47 @@
+{
+  "topic": "Python 列表推导式入门",
+  "total_sec": 32.09,
+  "audio": [],
+  "visuals": [
+    {
+      "id": "s01",
+      "kind": "slide"
+    },
+    {
+      "id": "s02",
+      "kind": "code"
+    },
+    {
+      "id": "s03",
+      "kind": "code"
+    },
+    {
+      "id": "s04",
+      "kind": "diagram"
+    },
+    {
+      "id": "s05",
+      "kind": "code"
+    },
+    {
+      "id": "s06",
+      "kind": "code"
+    },
+    {
+      "id": "s07",
+      "kind": "code"
+    },
+    {
+      "id": "s08",
+      "kind": "terminal"
+    },
+    {
+      "id": "s09",
+      "kind": "slide"
+    },
+    {
+      "id": "s10",
+      "kind": "slide"
+    }
+  ]
+}

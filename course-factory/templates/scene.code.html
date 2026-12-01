@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<!--
+  course-factory/templates/scene.code.html — 代码高亮演示场景模板
+  ============================================================================
+  【01 模块定位】
+    course-factory 的**场景模板**之一，被 `course-video` skill 消费。
+    渲染器按 timeline.json 的 `visual.kind === "code"` 选中本模板。
+
+  【02 作用与目的】
+    在讲解「这段代码做了什么」时使用：展示代码 + **高亮当前行**，
+    让学员的眼神有落点。没有高亮的代码场景等于让学员自己找重点。
+
+  【03 使用方式】
+    占位符：
+      {{SCENE_ID}}      场景 id
+      {{LANGUAGE}}      语言标签，显示在右上角（python / bash / sql …）
+      {{CODE_LINES}}    **已格式化好的行 HTML**，不是原始代码字符串。
+                        由生成器把 `visual.code` 按 \n 切分后逐行输出：
+                          <div class="ln" data-line="1"><span class="no">1</span><span class="txt">…</span></div>
+                        `code` 字段里的 HTML 特殊字符必须先转义
+                        （& → &amp;  < → &lt;  > → &gt;）。
+      {{HIGHLIGHT_CLASS}} 可选，给高亮行追加的 class（缺省 hl）
+      {{CAPTION}}       可选，底部说明文字（≤ 30 字），无则整块隐藏
+      {{DURATION}}      本场景时长（秒）
+
+  【04 关键口径】
+    - **行号必须显示且 1-based**：与 `visual.highlightLines` 的口径一致。
+      显示 0-based 会让「高亮第 2 行」变成事实上的第 3 行。
+    - **高亮行用背景色而非仅加粗**：投屏/压缩后字重差异几乎看不出，背景色更稳。
+    - **单块代码 ≤ 15 行**：超过则字号需降到 26px 以下，手机端不可读 ——
+      这是 `course-content` skill 拆块的依据。
+    - **等宽字体必须本地**：`Consolas` / `Menlo` / `Cascadia Code` 系统栈。
+      网络字体在无网渲染环境会退化成比例字体，代码对齐全乱。
+    - **制表符统一转 2 空格**：`\t` 在不同字体下宽度不一，会撑破对齐。
+
+  【05 限制】
+    - 不做语法着色（需要 tokenizer）。当前的着色只区分「高亮行 / 普通行」。
+      要语法高亮请在生成器侧把 token 包成 `<span class="kw">` 等，并在此加样式。
+    - 不支持横向滚动：超长行会被裁切。
+
+  【06 维护指引】
+    - 加语法高亮 → 在下方补 `.kw/.str/.num/.com` 四个 class 的 color，
+      并由生成器负责打标签（模板不解析代码）。
+    - 改高亮策略（如高亮行加左边框）→ 只改 `.ln.hl` 规则。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>{{SCENE_ID}}</title>
+<style>
+  :root {
+    --bg: #0f1720;
+    --panel: #16212c;
+    --fg: #e6edf3;
+    --no: #55677a;
+    --hl-bg: #1f3d55;
+    --hl-bar: #4cc2ff;
+    --accent: #4cc2ff;
+    --muted: #93a4b8;
+    --code-size: 30px;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 1920px; height: 1080px; overflow: hidden;
+    background: var(--bg); color: var(--fg);
+    font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif;
+  }
+  .wrap { width: 100%; height: 100%; padding: 64px 80px;
+          display: flex; flex-direction: column; gap: 18px; }
+  .head { display: flex; justify-content: space-between; align-items: center; }
+  .lang { font-size: 26px; color: var(--accent); letter-spacing: 2px;
+          text-transform: uppercase; font-weight: 600; }
+  .sid  { font-size: 22px; color: var(--no); }
+  .panel {
+    flex: 1; background: var(--panel); border-radius: 16px;
+    padding: 36px 40px; overflow: hidden;
+    font-family: Consolas, "Cascadia Code", Menlo, "DejaVu Sans Mono", monospace;
+    font-size: var(--code-size); line-height: 1.62;
+  }
+  .ln { display: flex; gap: 24px; padding: 2px 0 2px 12px;
+        border-left: 4px solid transparent; white-space: pre; }
+  .no { color: var(--no); min-width: 3ch; text-align: right;
+        user-select: none; flex: 0 0 auto; }
+  .txt { flex: 1; }
+  .ln.hl { background: var(--hl-bg); border-left-color: var(--hl-bar); border-radius: 6px; }
+  .caption { font-size: 28px; color: var(--muted); padding-left: 6px; }
+</style>
+</head>
+<body data-scene-id="{{SCENE_ID}}">
+  <div class="wrap">
+    <div class="head">
+      <span class="lang">{{LANGUAGE}}</span>
+      <span class="sid">{{SCENE_ID}}</span>
+    </div>
+    <div class="panel">
+{{CODE_LINES}}
+    </div>
+    <div class="caption">{{CAPTION}}</div>
+  </div>
+</body>
+</html>

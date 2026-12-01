@@ -1,0 +1,145 @@
+# StockX Configuration
+# Pyramid architecture: M1-M8 with explicit contracts.
+# Modules communicate only through Protocols defined in stockx.contracts.
+# New module = new file + one registration. No existing code modified.
+
+stockx:
+  # ─── Data Layer (M1) ───────────────────────────────────────────
+  data:
+    primary_source: pytdx
+    fallback_sources:
+      - tencent
+    duckdb_path: data/db/stockx_warehouse.duckdb
+    sync:
+      incremental: true
+      retry_on_failure: true
+      max_retries: 3
+
+  # ─── Module Toggles ────────────────────────────────────────────
+  modules:
+    m1_data:
+      enabled: true
+
+    m2_universe:
+      enabled: true
+      filters:
+        graham:
+          enabled: true
+          params:
+            max_pe: 15
+            max_pb: 1.5
+            max_pe_pb_product: 22.5
+            min_current_ratio: 2.0
+            ncav_threshold: 0.67
+            exclude_industries:
+              - 银行
+              - 非银金融
+              - 房地产
+              - 综合
+        graham_ncav:
+          enabled: false
+          params:
+            ncav_threshold: 0.67
+            exclude_industries:
+              - 银行
+              - 非银金融
+              - 房地产
+              - 综合
+        buffett_munger:
+          enabled: true
+          params:
+            min_roe: 0.15
+            min_operating_margin: 0.15
+            max_debt_to_equity: 0.50
+            industry_whitelist: []
+        munger_anti_pattern:
+          enabled: true
+          params:
+            max_leverage_ratio: 3.0
+            min_fcf_yield: 0.02
+        lynch_garp:
+          enabled: false
+          params:
+            max_peg: 1.0
+            min_roe: 0.15
+            min_cagr_3y: 0.10
+        fisher_growth:
+          enabled: true
+          params:
+            min_gross_margin: 0.30
+            min_roe: 0.15
+            max_debt_ratio: 0.50
+            min_ocf_to_net_profit: 0.80
+            min_cagr_3y: 0.10
+        dalio_risk_tag:
+          enabled: false
+        dalio_all_weather:
+          enabled: false
+
+    m3_factors:
+      enabled: true
+      params:
+        neutralization:
+          industry: true
+          market_cap: true
+        ic_window: 60
+        winsorize:
+          lower: 0.01
+          upper: 0.99
+        gp_factor:
+          enabled: false
+
+    m4_models:
+      enabled: true
+      params:
+        icir_window: 60
+        min_icir: 0.0
+        decay_lambda: 0.94
+
+    m5_portfolio:
+      enabled: true
+      params:
+        top_n: 30
+        max_single_weight: 0.10
+        industry_neutral:
+          enabled: true
+          max_deviation: 0.03
+        style_constraints:
+          enabled: false
+
+    m6_risk:
+      enabled: true
+      params:
+        max_single_position: 0.10
+        max_industry_exposure: 0.30
+        max_turnover: 0.50
+        stop_loss_pct: -0.20
+        min_daily_amount: 5_000_000
+        max_drawdown_pct: -0.25
+        infeasible_behavior: reject
+
+    m7_validation:
+      enabled: true
+      holdout_start_date: "2025-01-01"
+      params:
+        n_splits: 10
+        train_months: 36
+        test_months: 1
+        overfit_warning:
+          icir_gap: 0.30
+          decay_threshold: 0.70
+          pbo_threshold: 0.50
+
+    m8_observability:
+      enabled: true
+      params:
+        freshness:
+          check_interval_hours: 24
+        factor_crowding:
+          enabled: true
+          vol_spike_threshold: 2.0
+          corr_spike_threshold: 0.80
+        row_consistency:
+          deviation_threshold: 0.05
+        weight_deviation:
+          threshold: 0.02

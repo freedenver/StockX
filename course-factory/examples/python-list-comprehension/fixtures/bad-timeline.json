@@ -1,0 +1,17 @@
+{
+  "topic": "负向测试：故意造错",
+  "scenes": [
+    { "id": "s01", "text": "正常场景", "start": 0.0, "end": 3.0,
+      "visual": { "kind": "slide", "title": "OK" } },
+    { "id": "s02", "text": "这个场景与上一个重叠 0.5 秒", "start": 2.5, "end": 5.0,
+      "visual": { "kind": "slide", "title": "overlap" } },
+    { "id": "s02", "text": "这个场景 id 与前一个重复", "start": 5.0, "end": 7.0,
+      "visual": { "kind": "slide", "title": "dup id" } },
+    { "id": "s04", "text": "这个场景与上一个之间有 2 秒空档，会渲染出黑帧", "start": 9.0, "end": 11.0,
+      "visual": { "kind": "slide", "title": "gap" } },
+    { "id": "s05", "text": "这个场景的 visual.kind 不在白名单里", "start": 11.0, "end": 13.0,
+      "visual": { "kind": "hologram", "title": "bad kind" } },
+    { "id": "s06", "text": "这个场景 end 小于 start，属于非法区间", "start": 15.0, "end": 14.0,
+      "visual": { "kind": "slide", "title": "bad range" } }
+  ]
+}

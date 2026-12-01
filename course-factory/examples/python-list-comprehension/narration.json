@@ -1,0 +1,109 @@
+{
+  "topic": "Python 列表推导式入门",
+  "audience": "有基础语法、没写过推导式的初学者",
+  "voice": "zh-CN-female-neutral",
+  "scenes": [
+    {
+      "id": "s01",
+      "text": "列表推导式，用一行代码完成循环。",
+      "visual": {
+        "kind": "slide",
+        "title": "Python 列表推导式",
+        "subtitle": "一行代码，替代四行循环"
+      }
+    },
+    {
+      "id": "s02",
+      "text": "先看传统写法，需要四行。",
+      "visual": {
+        "kind": "code",
+        "language": "python",
+        "code": "result = []\nfor x in range(5):\n    result.append(x * 2)",
+        "highlightLines": [2, 3]
+      }
+    },
+    {
+      "id": "s03",
+      "text": "同样结果，推导式只要一行。",
+      "visual": {
+        "kind": "code",
+        "language": "python",
+        "code": "result = [x * 2 for x in range(5)]",
+        "highlightLines": [1]
+      }
+    },
+    {
+      "id": "s04",
+      "text": "语法拆成三块，逐块看。",
+      "visual": {
+        "kind": "diagram",
+        "title": "推导式的三段结构",
+        "blocks": [
+          { "label": "表达式", "value": "x * 2" },
+          { "label": "循环", "value": "for x in range(5)" },
+          { "label": "条件(可选)", "value": "if x > 1" }
+        ]
+      }
+    },
+    {
+      "id": "s05",
+      "text": "第一块是表达式，决定存什么。",
+      "visual": {
+        "kind": "code",
+        "language": "python",
+        "code": "[x * 2]",
+        "highlightLines": [1],
+        "caption": "表达式在前，它的值会进入新列表"
+      }
+    },
+    {
+      "id": "s06",
+      "text": "第二块是循环，决定取哪些元素。",
+      "visual": {
+        "kind": "code",
+        "language": "python",
+        "code": "[x * 2 for x in range(5)]",
+        "highlightLines": [1]
+      }
+    },
+    {
+      "id": "s07",
+      "text": "第三块是可选条件，用于筛选。",
+      "visual": {
+        "kind": "code",
+        "language": "python",
+        "code": "[x * 2 for x in range(5) if x > 1]",
+        "highlightLines": [1]
+      }
+    },
+    {
+      "id": "s08",
+      "text": "加上 if，结果只保留满足项。",
+      "visual": {
+        "kind": "terminal",
+        "title": "运行结果",
+        "prompt": ">>>",
+        "lines": ["[x * 2 for x in range(5)]", "[0, 2, 4, 6, 8]",
+                  "[x * 2 for x in range(5) if x > 1]", "[4, 6, 8]"]
+      }
+    },
+    {
+      "id": "s09",
+      "text": "可读性优先，别嵌套太多层。",
+      "visual": {
+        "kind": "slide",
+        "title": "一条实用建议",
+        "subtitle": "嵌套超过两层时，改回普通循环更易读"
+      }
+    },
+    {
+      "id": "s10",
+      "text": "下一节讲嵌套推导式与性能。",
+      "visual": {
+        "kind": "slide",
+        "title": "下一节",
+        "subtitle": "嵌套推导式 · 与生成器表达式的区别 · 性能实测"
+      }
+    }
+  ]
+}

@@ -1,0 +1,201 @@
+{
+  "topic": "Python 列表推导式入门",
+  "total_sec": 32.09,
+  "generated_at": "2026-11-19T11:42:39",
+  "generator": "course-factory/scripts/build_timeline.py",
+  "scene_count": 10,
+  "audio_measured": 0,
+  "audio_estimated": 10,
+  "speech_rate": {
+    "cjk_per_sec": 4.5,
+    "latin_per_sec": 2.8
+  },
+  "scenes": [
+    {
+      "id": "s01",
+      "text": "列表推导式，用一行代码完成循环。",
+      "start": 0.6,
+      "end": 4.211,
+      "duration": 3.611,
+      "speech_start": 0.85,
+      "speech_end": 3.961,
+      "duration_source": "estimate",
+      "visual": {
+        "kind": "slide",
+        "title": "Python 列表推导式",
+        "subtitle": "一行代码，替代四行循环"
+      }
+    },
+    {
+      "id": "s02",
+      "text": "先看传统写法，需要四行。",
+      "start": 4.211,
+      "end": 6.933,
+      "duration": 2.722,
+      "speech_start": 4.461,
+      "speech_end": 6.683,
+      "duration_source": "estimate",
+      "visual": {
+        "kind": "code",
+        "language": "python",
+        "code": "result = []\nfor x in range(5):\n    result.append(x * 2)",
+        "highlightLines": [
+          2,
+          3
+        ]
+      }
+    },
+    {
+      "id": "s03",
+      "text": "同样结果，推导式只要一行。",
+      "start": 6.933,
+      "end": 9.877,
+      "duration": 2.944,
+      "speech_start": 7.183,
+      "speech_end": 9.627,
+      "duration_source": "estimate",
+      "visual": {
+        "kind": "code",
+        "language": "python",
+        "code": "result = [x * 2 for x in range(5)]",
+        "highlightLines": [
+          1
+        ]
+      }
+    },
+    {
+      "id": "s04",
+      "text": "语法拆成三块，逐块看。",
+      "start": 9.877,
+      "end": 12.377,
+      "duration": 2.5,
+      "speech_start": 10.127,
+      "speech_end": 12.127,
+      "duration_source": "estimate",
+      "visual": {
+        "kind": "diagram",
+        "title": "推导式的三段结构",
+        "blocks": [
+          {
+            "label": "表达式",
+            "value": "x * 2"
+          },
+          {
+            "label": "循环",
+            "value": "for x in range(5)"
+          },
+          {
+            "label": "条件(可选)",
+            "value": "if x > 1"
+          }
+        ]
+      }
+    },
+    {
+      "id": "s05",
+      "text": "第一块是表达式，决定存什么。",
+      "start": 12.377,
+      "end": 15.544,
+      "duration": 3.167,
+      "speech_start": 12.627,
+      "speech_end": 15.294,
+      "duration_source": "estimate",
+      "visual": {
+        "kind": "code",
+        "language": "python",
+        "code": "[x * 2]",
+        "highlightLines": [
+          1
+        ],
+        "caption": "表达式在前，它的值会进入新列表"
+      }
+    },
+    {
+      "id": "s06",
+      "text": "第二块是循环，决定取哪些元素。",
+      "start": 15.544,
+      "end": 18.933,
+      "duration": 3.389,
+      "speech_start": 15.794,
+      "speech_end": 18.683,
+      "duration_source": "estimate",
+      "visual": {
+        "kind": "code",
+        "language": "python",
+        "code": "[x * 2 for x in range(5)]",
+        "highlightLines": [
+          1
+        ]
+      }
+    },
+    {
+      "id": "s07",
+      "text": "第三块是可选条件，用于筛选。",
+      "start": 18.933,
+      "end": 22.1,
+      "duration": 3.167,
+      "speech_start": 19.183,
+      "speech_end": 21.85,
+      "duration_source": "estimate",
+      "visual": {
+        "kind": "code",
+        "language": "python",
+        "code": "[x * 2 for x in range(5) if x > 1]",
+        "highlightLines": [
+          1
+        ]
+      }
+    },
+    {
+      "id": "s08",
+      "text": "加上 if，结果只保留满足项。",
+      "start": 22.1,
+      "end": 25.179,
+      "duration": 3.079,
+      "speech_start": 22.35,
+      "speech_end": 24.929,
+      "duration_source": "estimate",
+      "visual": {
+        "kind": "terminal",
+        "title": "运行结果",
+        "prompt": ">>>",
+        "lines": [
+          "[x * 2 for x in range(5)]",
+          "[0, 2, 4, 6, 8]",
+          "[x * 2 for x in range(5) if x > 1]",
+          "[4, 6, 8]"
+        ]
+      }
+    },
+    {
+      "id": "s09",
+      "text": "可读性优先，别嵌套太多层。",
+      "start": 25.179,
+      "end": 28.123,
+      "duration": 2.944,
+      "speech_start": 25.429,
+      "speech_end": 27.873,
+      "duration_source": "estimate",
+      "visual": {
+        "kind": "slide",
+        "title": "一条实用建议",
+        "subtitle": "嵌套超过两层时，改回普通循环更易读"
+      }
+    },
+    {
+      "id": "s10",
+      "text": "下一节讲嵌套推导式与性能。",
+      "start": 28.123,
+      "end": 31.29,
+      "duration": 3.167,
+      "speech_start": 28.373,
+      "speech_end": 31.04,
+      "duration_source": "estimate",
+      "visual": {
+        "kind": "slide",
+        "title": "下一节",
+        "subtitle": "嵌套推导式 · 与生成器表达式的区别 · 性能实测"
+      }
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<!--
+  course-factory/templates/scene.terminal.html — 终端输入/输出演示场景模板
+  ============================================================================
+  【01 模块定位】
+    course-factory 的**场景模板**之一，被 `course-video` skill 消费。
+    渲染器按 timeline.json 的 `visual.kind === "terminal"` 选中本模板。
+
+  【02 作用与目的】
+    「跑一下给学员看结果」的场景。技术培训最有效的说服手段是**真实输出**，
+    因为学员会拿自己的输出逐字比对。故本模板要求命令与输出**成对出现**。
+
+  【03 使用方式】
+    占位符：
+      {{SCENE_ID}}   场景 id
+      {{TITLE}}      可选标题（如「运行结果」），无则隐藏
+      {{PROMPT}}     提示符（缺省 ">>>"），用于区分命令与输出
+      {{TERM_LINES}} **已格式化好的行 HTML**，由生成器按
+                     `visual.lines`（奇偶交替：命令 / 输出）逐行输出：
+                       <div class="ln cmd"><span class="ps">$ </span>python demo.py</div>
+                       <div class="ln out">[11.3, 22.6, 33.9]</div>
+                     `lines` 的 HTML 特殊字符须先转义。
+      {{DURATION}}   本场景时长（秒）
+
+  【04 关键口径】
+    - **`lines` 是奇偶交替的**：下标 0、2、4… 是命令，1、3、5… 是输出。
+      这不是约定俗成，而是 `course-narration` skill 的生成规则 —— 交替结构让
+      生成器无需额外字段就能区分命令与输出。
+    - **命令必须带提示符前缀，输出必须不带**：学员靠这个区分「我该敲什么」
+      和「敲完会看到什么」。
+    - **输出逐字符真实**：不要美化、不要省略号。学员会拿自己的输出比对，
+      差一个空格都会怀疑自己错了。
+    - **单场景 ≤ 6 组**（命令+输出算一组）：超过则字号要降到 24px 以下。
+    - **等宽字体本地栈**：同 `scene.code.html` 的理由。
+
+  【05 限制】
+    - 不做打字机动画（逐字符显现）。需要打字效果请用 HyperFrames 的
+      timeline 动画或 CSS steps()，模板本身不内置。
+    - 不模拟真实终端配色（ANSI 色码）。如需彩色输出，生成器侧包 `<span class="red">`。
+
+  【06 维护指引】
+    - 加 ANSI 色支持 → 在下方补 `.red/.green/.yellow/.blue` 四个 class。
+    - 改提示符样式 → 只改 `.ps` 规则。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>{{SCENE_ID}}</title>
+<style>
+  :root {
+    --bg: #0b0f14;
+    --panel: #11171f;
+    --fg: #d7e0ea;
+    --dim: #6f8096;
+    --accent: #4cc2ff;
+    --term-size: 32px;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 1920px; height: 1080px; overflow: hidden;
+    background: var(--bg); color: var(--fg);
+    font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif;
+  }
+  .wrap { width: 100%; height: 100%; padding: 64px 80px;
+          display: flex; flex-direction: column; gap: 20px; }
+  .head { display: flex; align-items: center; gap: 18px; }
+  .dots { display: flex; gap: 10px; }
+  .dot { width: 16px; height: 16px; border-radius: 50%; }
+  .dot:nth-child(1) { background: #ff5f57; }
+  .dot:nth-child(2) { background: #febc2e; }
+  .dot:nth-child(3) { background: #28c840; }
+  .title { font-size: 28px; color: var(--dim); letter-spacing: 1px; }
+  .panel {
+    flex: 1; background: var(--panel); border-radius: 14px;
+    padding: 40px 44px; overflow: hidden;
+    font-family: Consolas, "Cascadia Code", Menlo, "DejaVu Sans Mono", monospace;
+    font-size: var(--term-size); line-height: 1.75;
+  }
+  .ln { white-space: pre-wrap; word-break: break-all; }
+  .ln.cmd { color: var(--fg); }
+  .ln.out { color: var(--dim); }
+  .ps { color: var(--accent); }
+</style>
+</head>
+<body data-scene-id="{{SCENE_ID}}">
+  <div class="wrap">
+    <div class="head">
+      <div class="dots"><i class="dot"></i><i class="dot"></i><i class="dot"></i></div>
+      <span class="title">{{TITLE}}</span>
+    </div>
+    <div class="panel">
+{{TERM_LINES}}
+    </div>
+  </div>
+</body>
+</html>

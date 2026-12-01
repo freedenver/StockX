@@ -1,0 +1,1 @@
+Get-ChildItem -Path "d:\python\stockx\docs" -Recurse -Filter "*.md" | Select-Object FullName | Out-File -FilePath "doc_files.txt" -Encoding UTF8
