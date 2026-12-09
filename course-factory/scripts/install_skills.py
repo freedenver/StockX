@@ -14,7 +14,9 @@
 
 【03 输入 / 输出】
   输入：`--only <substr>`（只装匹配子集）、`--list`（只列清单不下载）、
-        `--apply`（实际执行；缺省 dry-run）、`--keep`（已存在则跳过）。
+        `--apply`（实际执行；缺省 dry-run）、`--keep`（已存在则跳过）、
+        `--global`（装到全局 `~/.trae/{skills,external}`，所有项目可用）、
+        `--no-seed`（全局模式下不从项目 `external/` 复制，改为重新下载）。
   输出：`external/<repo>/`（完整仓库内容）+ `.trae/skills/<skill>`（junction）。
         `--report <path>` 时落盘安装报告。
   退出码：`0` 全部成功 / `1` 有失败项。
@@ -32,6 +34,12 @@
   - **`external/<repo>` 目录名取仓库名**（不是 `user__repo`），与既有
     `external/Awesome-finance-skills` 惯例一致。
   - **幂等**：目标目录已存在时 `--apply` 先删后装；`--keep` 可跳过已存在的仓库。
+  - **全局模式（`--global`）**：把实体层与挂接层一起搬到 `~/.trae/`（即
+    `~/.trae/external/<repo>` + `~/.trae/skills/<skill>`），供所有项目调用。
+    实体与 junction 同在 `~/.trae` 内（同盘符），无需跨盘联接；`external/` 与
+    `~/.trae/external` 互为独立副本，改一边不影响另一边。
+    **默认先「种子复制」**：全局目标缺失而项目 `external/<dir>` 已存在时，
+    直接本地 `copytree`（约 680MB / 秒级），不必重新走网络；要强制重新下载用 `--no-seed`。
 
 【05 限制与已知缺陷】
   - **不校验许可证**：本模块只下载，不判断 license 是否允许你的用途。
@@ -40,6 +48,9 @@
     需可复现请自行记录 commit SHA 并改为按 SHA 下载。
   - **`skill_paths` 为空的仓库会把整仓解包**：仓内若有多个 skill 子目录，
     需人工确认后再单独挂 junction，本模块不自动猜测。
+  - **`subtree` 只取子目录**：整仓 tarball 大到不可接受时才用，
+    走 trees API + CDN/raw 逐文件下载；本机实测逐文件可能 ~60s/个，
+    几十个文件就要半小时，**优先还是走 tarball**。
   - **仓库/路径写错只报 404**：MANIFEST 人工维护，写错由人修。
 
 【06 维护指引】
@@ -47,6 +58,7 @@
   - `skill_paths` 为空 = 整仓即一个 skill（SKILL.md 在仓库根）。
   - 运行：`python course-factory/scripts/install_skills.py --list`
           `python course-factory/scripts/install_skills.py --apply`
+          `python course-factory/scripts/install_skills.py --apply --keep --global`（装到全局）
 """
 from __future__ import annotations
 
@@ -65,8 +77,18 @@ BASE = Path(__file__).resolve().parents[2]
 EXTERNAL = BASE / "external"
 SKILLS = BASE / ".trae" / "skills"
 
+# 全局安装目录（--global 时改用）：~/.trae/external + ~/.trae/skills
+HOME_TRAE = Path.home() / ".trae"
+GLOBAL_EXTERNAL = HOME_TRAE / "external"
+GLOBAL_SKILLS = HOME_TRAE / "skills"
+
 # GitHub tarball 通道（本机实测可用；git clone 通道被重置，见 04 节）
 TARBALL = "https://codeload.github.com/{repo}/tar.gz/refs/heads/{branch}"
+
+# 子目录模式通道（整仓过大时用）：trees API 列文件 + raw 逐文件拉取
+API_TREE = "https://api.github.com/repos/{repo}/git/trees/{branch}?recursive=1"
+RAW = "https://raw.githubusercontent.com/{repo}/{branch}/{path}"
+RAW_CDN = "https://cdn.jsdelivr.net/gh/{repo}@{branch}/{path}"
 
 # 分支候选顺序：先 main 后 master
 BRANCHES = ("main", "master")
@@ -123,11 +145,56 @@ MANIFEST = [
      "group": "数字人讲师",
      "pick": ["avatar-video", "heygen", "ffmpeg", "manim-composer",
               "manimce-best-practices", "elevenlabs", "create-video"]},
+    # ===== 设计与文案层 =====
+    {"repo": "cathrynlavery/diagram-design", "skill_paths": ["skills/diagram-design"],
+     "license": "MIT",
+     "note": "diagram-design：54 类编辑级图表，输出自包含 HTML + 内联 SVG",
+     "group": "设计与文案"},
+    {"repo": "op7418/Humanizer-zh", "skill_paths": [], "license": "MIT",
+     "note": "humanizer-zh：中文去 AI 味润色（SKILL.md 在仓库根）",
+     "group": "设计与文案", "dir": "humanizer-zh"},
+    {"repo": "pbakaus/impeccable", "skill_paths": ["plugin/skills/impeccable"],
+     "license": "Apache-2.0",
+     "note": "impeccable：设计品味/审计/critique（canonical 目录 plugin/skills/impeccable）",
+     "group": "设计与文案"},
+    {"repo": "nextlevelbuilder/ui-ux-pro-max-skill", "skill_paths": None, "license": "MIT",
+     "note": "UI/UX 设计智能：ui-ux-pro-max 主技能 + 6 个设计子技能",
+     "group": "设计与文案",
+     "pick": ["ui-ux-pro-max", "banner-design", "brand", "design-system",
+              "design", "slides", "ui-styling"]},
+    # ===== 金融分析层 =====
+    {"repo": "himself65/finance-skills", "skill_paths": None, "license": "MIT",
+     "note": "25 个金融 skill（估值/财报/期权/ETF/数据源/社媒读取）；"
+             "同名 skill-creator 已存在，故不挂",
+     "group": "金融分析",
+     "pick": ["company-valuation", "earnings-preview", "earnings-recap",
+              "estimate-analysis", "etf-premium", "options-payoff",
+              "saas-valuation-compression", "sepa-strategy", "stock-correlation",
+              "stock-liquidity", "yfinance-data", "finance-sentiment",
+              "fintel-data", "hormuz-strait", "hyperliquid-reader",
+              "tradingview-mcp", "tradingview-reader", "discord-reader",
+              "linkedin-reader", "opencli-reader", "telegram-reader",
+              "twitter-reader", "yc-reader", "startup-analysis",
+              "generative-ui"]},
+    # ===== 内容生产层（宝玉） =====
+    {"repo": "JimLiu/baoyu-skills", "skill_paths": None, "license": "MIT",
+     "note": "22 个 baoyu-* skill（图示/信息图/封面/长文转 HTML/公众号发布等）",
+     "group": "内容生产",
+     "pick": ["baoyu-article-illustrator", "baoyu-comic", "baoyu-compress-image",
+              "baoyu-cover-image", "baoyu-danger-gemini-web",
+              "baoyu-danger-x-to-markdown", "baoyu-diagram",
+              "baoyu-electron-extract", "baoyu-format-markdown",
+              "baoyu-image-gen", "baoyu-infographic", "baoyu-markdown-to-html",
+              "baoyu-podcast-summary", "baoyu-post-to-wechat",
+              "baoyu-post-to-weibo", "baoyu-post-to-x", "baoyu-slide-deck",
+              "baoyu-translate", "baoyu-url-to-markdown",
+              "baoyu-wechat-summary", "baoyu-xhs-images",
+              "baoyu-youtube-transcript"]},
 ]
 
 # skill 自动发现时的搜索根（相对仓库根），按顺序尝试，深度 = 根下 1 层子目录
 SEARCH_ROOTS = ("skills", ".claude/skills", ".agents/skills", "skill",
-                "tools/video", "tools", "ui", "sdk")
+                "tools/video", "tools", "ui", "sdk", "plugins")
 
 # 【关于 ai-presenter-video】
 #   网上流传的「官方 creative 类 ai-presenter-video」经实测**不在 anthropics/skills**
@@ -158,6 +225,69 @@ def _download(repo: str) -> tuple[bytes | None, str, str]:
             continue
     return None, "", last or "unknown"
 
+
+
+def _fetch_raw(repo: str, branch: str, path: str, target: Path) -> bool:
+    """逐文件下载：先 jsDelivr CDN，失败再回退 raw.githubusercontent。
+
+    本机实测同一文件：raw 约 23s、jsDelivr 约 1.8s（TLS 握手慢），
+    子目录模式下动辄几十个文件，故默认走 CDN；CDN 缺文件时由 raw 兜底。
+    """
+    for url in (RAW_CDN.format(repo=repo, branch=branch, path=path),
+                RAW.format(repo=repo, branch=branch, path=path)):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "course-factory"})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                data = r.read()
+        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError):
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        return True
+    return False
+
+
+def _download_subtree(repo: str, prefix: str, dest: Path) -> tuple[int, str, str]:
+    """只下载仓库内 prefix 子目录，返回 (文件数, branch, err)。
+
+    用于整仓 tarball 过大、而我们只需要其中一两个 skill 目录的场景
+    （例：某仓整仓数百 MB，目标 skill 子目录仅几 MB）。
+    走 trees API 取文件清单，再逐文件从 CDN / raw 拉取；顺带补取仓库根的
+    LICENSE / NOTICE.md / README.md，便于追溯许可证。
+    【本机实测】逐文件下载即便走 CDN 也可能 ~60s/文件（CDN 未命中回源），
+    几十个文件就要半小时；所以**只有整仓 tarball 真的大到不可接受时才用它**。
+    """
+    prefix = prefix.strip("/") + "/"
+    last = ""
+    for br in BRANCHES:
+        try:
+            req = urllib.request.Request(
+                API_TREE.format(repo=repo, branch=br),
+                headers={"User-Agent": "course-factory",
+                         "Accept": "application/vnd.github+json"})
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+                tree = json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            last = f"HTTP {e.code} ({br})"
+            continue
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            last = f"{type(e).__name__}: {e} ({br})"
+            continue
+
+        blobs = [t["path"] for t in tree.get("tree", [])
+                 if t.get("type") == "blob" and t["path"].startswith(prefix)]
+        if not blobs:
+            last = f"子目录 {prefix} 内无文件 ({br})"
+            continue
+
+        n = 0
+        for rel_path in blobs:
+            if _fetch_raw(repo, br, rel_path, dest / rel_path[len(prefix):]):
+                n += 1
+        for extra in ("LICENSE", "NOTICE.md", "README.md"):
+            _fetch_raw(repo, br, extra, dest / extra)
+        return n, br, ""
+    return 0, "", last or "unknown"
 
 
 def _extract(blob: bytes, dest: Path) -> int:
@@ -308,7 +438,15 @@ def main() -> int:
     ap.add_argument("--link-only", action="store_true",
                     help="跳过下载，只对已下载目录重新做 skill 挂接（改 skill_paths/pick 后用它）")
     ap.add_argument("--report", default="", help="安装报告落盘路径")
+    ap.add_argument("--global", dest="global_install", action="store_true",
+                    help="装到全局目录 ~/.trae/{skills,external}，所有项目可用")
+    ap.add_argument("--no-seed", action="store_true",
+                    help="全局模式下不从项目 external/ 复制既有仓库（改为重新下载）")
     args = ap.parse_args()
+
+    global EXTERNAL, SKILLS
+    if args.global_install:
+        EXTERNAL, SKILLS = GLOBAL_EXTERNAL, GLOBAL_SKILLS
 
     items = [m for m in MANIFEST if not args.only or args.only in m["repo"]]
     if not items:
@@ -346,6 +484,33 @@ def main() -> int:
             lines.append(f"SKIP  {repo}  已存在")
             continue
 
+        # 全局模式：项目 external/ 已有该仓库时直接本地复制（避免重复下载数百 MB）
+        if args.global_install and not args.no_seed and not repo_dir.exists():
+            seed = BASE / "external" / dirname
+            if seed.is_dir():
+                shutil.copytree(seed, repo_dir)
+                dirs = _skill_dirs(repo_dir, m)
+                linked, bad = [], []
+                for d in dirs:
+                    nm = d.name if d != repo_dir else repo_dir.name
+                    ok, msg = _link(d, nm)
+                    (linked if ok else bad).append(nm if ok else f"{nm}({msg})")
+                size_mb = sum(f.stat().st_size for f in repo_dir.rglob("*")
+                              if f.is_file()) / 1e6
+                if m.get("no_link"):
+                    print(f"{head} SEED  no_link（仅落盘 {size_mb:.1f}MB）")
+                    lines.append(f"SEED  {repo} no_link size={size_mb:.1f}MB")
+                    ok_n += 1
+                elif linked:
+                    print(f"{head} SEED  {size_mb:6.1f}MB skill={len(linked)}")
+                    lines.append(f"SEED  {repo} size={size_mb:.1f}MB skills={linked}")
+                    ok_n += 1
+                else:
+                    print(f"{head} SEED  但未发现 skill 目录")
+                    lines.append(f"SEED  {repo} 未发现 skill 目录")
+                    fail_n += 1
+                continue
+
         if args.link_only:
             if not repo_dir.exists():
                 print(f"{head} SKIP  未下载，--link-only 跳过")
@@ -369,20 +534,19 @@ def main() -> int:
             lines.append(f"DRY   {repo}")
             continue
 
-        blob, br, err = _download(repo)
-        if blob is None:
-            print(f"{head} FAIL  {err}")
-            lines.append(f"FAIL  {repo}  {err}")
-            fail_n += 1
-            continue
-
+        sub = m.get("subtree")
         if repo_dir.exists():
             shutil.rmtree(repo_dir, ignore_errors=True)
         repo_dir.mkdir(parents=True, exist_ok=True)
-        nfiles = _extract(blob, repo_dir)
+        if sub:
+            nfiles, br, err = _download_subtree(repo, sub, repo_dir)
+        else:
+            blob, br, err = _download(repo)
+            nfiles = _extract(blob, repo_dir) if blob is not None else 0
         if nfiles == 0:
-            print(f"{head} FAIL  解包 0 文件")
-            lines.append(f"FAIL  {repo}  解包 0 文件")
+            print(f"{head} FAIL  {err or '解包 0 文件'}")
+            lines.append(f"FAIL  {repo}  {err or '解包 0 文件'}")
+            shutil.rmtree(repo_dir, ignore_errors=True)
             fail_n += 1
             continue
 
