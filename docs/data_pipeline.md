@@ -302,12 +302,32 @@ python dashboard.py --host 127.0.0.1 --port 8765     # 显式写法，等价于�
 - Dashboard 参数：`--host` 默认 `127.0.0.1`（**禁止**改 `0.0.0.0`，无鉴权）、`--port` 默认 `8765`；
   改 `dashboard.py` 必须重启进程，改 `dashboard_web/index.html` 刷新浏览器即可；
 - 接口查询参数：`/api/recommendations` 支持 `date` / `symbol` / `q` / `limit`（默认 500）；
+  `/api/uzi` 支持 `date`（与 `uzi_eval_meta.json` 的 `rec_date` 不符时返回 `available:false`）；
   `/api/stock/<symbol>` 支持 `days`（K 线，默认 250）/ `flow_days`（资金流，默认 60）；
 - 完整参数表与运行约束见 [architecture.md](architecture.md) 7.6.2；
 - 推荐池字段口径与表结构见 [duckdb_guide.md](duckdb_guide.md) 4.7、`SCHEMA.md` 第 26 节；
 - 判定与价位方案复用 `three_logic_screen.py`，本模块只记录不判定（阈值改一处即可）；
-- Dashboard 只读，四个接口：`/api/dates`、`/api/recommendations`、`/api/stock/<symbol>`、`/api/health`；
-- 个股页含 K 线（MA + 支撑压力）、大资金流向、价格预判（均线 / 高低点 / ATR / 主力资金的技术位推演）与推荐历史。
+- Dashboard 除收藏夹 `POST /api/favorites` 外只读：GET 接口共六个（`/api/dates`、`/api/recommendations`、`/api/uzi`、`/api/stock/<symbol>`、`/api/health`、`/api/favorites`）；
+- UZI 复核数据更新顺序：先 `python _uzi_local_eval.py --date <推荐日>`（产物落 `data/_uzi_review/`），
+  再 `python _uzi_report.py` 出横向报告；Dashboard 只读产物、不负责生成；
+- 个股页含 K 线（MA + 支撑压力）、大资金流向、价格预判（均线 / 高低点 / ATR / 主力资金的技术位推演）与推荐历史。
+
+### 7.2 Dashboard 收藏夹（v5.8.0）
+
+收藏夹是**用户数据**，落 `data/favorites.json`（`{"version":1,"folders":[{"name","created_at","stocks":[{"code","name","note","added_at"}]}]}`），不写 DuckDB、不影响选股结果。写入只经 `POST /api/favorites`：临时文件 + `os.replace` 原子替换，进程内 `_FAV_LOCK` 串行化，并发写不丢数据；`默认收藏` 恒存在且不可改名/删除（主表格 ★ 一键收藏依赖它）。
+
+```bash
+curl -s http://127.0.0.1:8765/api/favorites            # 读全量状态（folders / codes / total / default_folder）
+curl -s -X POST http://127.0.0.1:8765/api/favorites -H "Content-Type: application/json" -d '{"action":"add_folder","name":"核心持仓"}'
+curl -s -X POST http://127.0.0.1:8765/api/favorites -H "Content-Type: application/json" -d '{"action":"add_stock","folder":"核心持仓","code":"600519","name":"贵州茅台","note":"看 3 年"}'
+curl -s -X POST http://127.0.0.1:8765/api/favorites -H "Content-Type: application/json" -d '{"action":"update_note","folder":"核心持仓","code":"600519","note":"改后注释"}'
+curl -s -X POST http://127.0.0.1:8765/api/favorites -H "Content-Type: application/json" -d '{"action":"move_stock","folder":"核心持仓","code":"600519","to":"默认收藏"}'
+curl -s -X POST http://127.0.0.1:8765/api/favorites -H "Content-Type: application/json" -d '{"action":"unfavorite","code":"600519"}'
+```
+
+动作全集：`add_folder` / `rename_folder` / `delete_folder` / `add_stock` / `update_note` / `move_stock` / `remove_stock` / `unfavorite`；失败返回 HTTP 400 + `{"ok":false,"error":"..."}`，成功回传与 GET 同构的全量状态（前端据此整体重绘，不做增量猜测）。
+
+运维口径：同一只股票可在多个文件夹各存一条注释；`remove_stock` 只从指定文件夹移除，`unfavorite` 从全部文件夹移除；备份/迁移收藏夹＝整文件拷贝 `data/favorites.json`（属用户数据，不可由流水线重建）。
 
 ## 8. 增量与断点口径
 

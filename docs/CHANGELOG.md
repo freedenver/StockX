@@ -2,6 +2,349 @@
 
 > 按版本倒序。每条只写「版本 / 日期 / 核心变更 / 影响范围」，架构原理见 [architecture.md](architecture.md)，命令见 [data_pipeline.md](data_pipeline.md)。
 
+## v5.8.0 (2026-12-09) — Dashboard 新增收藏夹（自定义文件夹 + 注释）
+
+### 一、需求
+
+- 喜爱的股票可加入收藏夹；收藏夹支持自定义文件夹；对已收藏股票可写注释。
+
+### 二、后端（`dashboard.py`）
+
+- 新增收藏夹存储 `data/favorites.json`：`{"version":1,"folders":[{"name","created_at","stocks":[{"code","name","note","added_at"}]}]}`；写入走「临时文件 + `os.replace`」原子替换，进程内 `_FAV_LOCK` 串行化；
+
+- 新增 `GET /api/favorites`（全量状态：`folders` / `codes` / `total` / `default_folder`）与 `POST /api/favorites`（唯一写入口，动作分发）；
+
+- 动作：`add_folder` / `rename_folder` / `delete_folder` / `add_stock` / `update_note` / `move_stock` / `remove_stock` / `unfavorite`；校验失败返回 400（重名文件夹、非 6 位代码、改名或删除默认收藏夹、文件夹或股票不存在），成功回传与 GET 同构状态；
+
+- `默认收藏` 恒存在、不可改名/删除；同一股票可在多个文件夹各存一条注释；阈值集中常量区 `_FAV_FOLDER_MAX=20` / `_FAV_NOTE_MAX=200` / `_FAV_NAME_MAX=40`；
+
+- 零新增依赖（仅标准库 `os` / `threading` / `datetime`），不写 DuckDB、不影响选股链路。
+
+### 三、前端（`dashboard_web/index.html`）
+
+- 顶部导航新增「★ 收藏夹」按钮（带数量角标）；主表格新增 ★ 列（已收藏高亮，点一次加入默认收藏、再点从全部文件夹移除）；
+
+- 个股弹层新增「★ 收藏」按钮，点击打开收藏面板并预填代码/名称；
+
+- 新增收藏面板 `#favModal`：文件夹页签、新建/重命名/删除文件夹、按文件夹添加股票与注释、行内「保存注释 / 移动到… / 移除」；
+
+- 写操作统一 `favPost()`，成功后用后端回传的全量状态整体重绘；`Esc` 关闭面板。
+
+### 四、影响范围
+
+- 现有接口与表结构零改动；`tests/test_dashboard_ths_link.py` 23 项门禁不受影响；
+
+- 新增用户数据文件 `data/favorites.json`（已登记 architecture 7.4），删除即丢失收藏与注释。
+
+### 五、验证
+
+- `python -m py_compile dashboard.py` → OK；前端脚本 `node --check` → OK（临时提取脚本已删）；
+
+- `python -m pytest tests/test_dashboard_ths_link.py -q` → **23 passed**；全量 `python -m pytest tests/ -q` → **527 passed in 37.44s**（日志 `data/logs/pytest_favorites.log`）；
+
+- 接口专项自检（重启后实测，输出见 `data/logs/favorites_selfcheck.txt`）：GET 返回 `默认收藏`；`add_folder` 建「测试组」成功、重名返回 400；`add_stock` / `update_note` / `move_stock` 均返回 200 且 `folders` 计数正确；非 6 位代码、删除默认收藏夹、未知动作均 400 并给出中文原因；`remove_stock` / `unfavorite` / `delete_folder` 后回到 `['默认收藏'] / codes=[] / total=0`，落盘文件为合法 JSON；
+
+- 页面实测：`GET /` 返回 46848 字节，含 `favModal` / `btnFavs` / `class="star"`。
+
+## v5.7.1 (2026-12-09) — Dashboard 新增「动作票」列（动作口径数据可视化）
+
+### 一、问题
+
+- v5.7.0 只加了「方向复核 D」列，页面上仍看不到 **动作口径的票数**（`vote_distribution`），
+  用户无法在页面上核对 U 标记的「买入 vs 回避」到底是多少，观感上「页面没变化」。
+
+### 二、后端（`dashboard.py`）
+
+- `/api/uzi` 每行新增透传 `vote_distribution`（原样产物字段：`strongly_buy` / `buy` / `watch` /
+  `wait` / `avoid` / `n_a` / `skip`），服务端不做求和、不改口径。
+
+### 三、前端（`dashboard_web/index.html`）
+
+- 复核表新增「动作票(买/避)」列（16 → 17 列），值 = `(strongly_buy + buy) / avoid`，与 U 标记第③条**同口径**；
+  悬停 `title` 显示五档完整拆解（强买 / 买入 / 关注 / 观望 / 回避 / 跳过）。
+- 原「多/中/空」列头改为「方向票(多/中/空)」，与新列并排，明确两套分布各自来源。
+- 个股弹层新增「UZI 动作票」（买 X / 避 Y）与「UZI 动作五档」两项指标。
+- 空表 / 失败行 colspan 同步 16 → 17、15 → 16；新增 `voteCell()` 渲染助手与 `.muted` 样式。
+- 脚注补一行：方向票＝方向标签（多/中/空），动作票＝动作档位（买入/回避，含五档拆解）。
+
+### 四、验证
+
+- `python -m py_compile dashboard.py` → OK。
+- `python -m pytest tests/ -q` → **527 passed in 37.39s**。
+- 服务实测（重启后）：`/api/uzi?date=2026-12-08` 每行含 `vote_distribution`；
+  600989 买 13 / 避 9、600415 买 10 / 避 7、605499 买 10 / 避 8、600285 买 12 / 避 14（与 U 标记一致）。
+- 前端实测（Playwright，验证后脚本已删）：复核表 17 列 / 每行 17 格；动作票列前 5 行 `13/9`、`10/7`、`10/8`、`12/14`、`11/18`；
+  首行悬停提示「强买 6 · 买入 7 · 关注 4 · 观望 10 · 回避 9 · 跳过 28」；弹层两项动作指标齐备；`U` 徽标仍 3 个、`D` 仍 0 个。
+
+## v5.7.0 (2026-12-09) — 新增「方向复核」标记（D），与 U 标记并列
+
+### 一、背景（为什么加，且为什么不改 U）
+
+- Dashboard「多/中/空 10/9/17」与 U 标记所用的「10 买入 8 回避」不是同一套字段：
+  前者是 `signal_distribution`（方向票：bullish/neutral/bearish），后者是 `vote_distribution`（动作档位：buy/avoid）。
+- 两套口径会给出**完全不同**的结论（本次 16 只：动作口径 3 只通过，方向口径 0 只通过）。
+- 决策：**保留 U 标记（动作口径）语义不变**，另立「方向复核」标记 `D`（方向口径），两套并列展示、互不覆盖。
+
+### 二、判定层（`_uzi_local_eval.py`）
+
+- 新增常量 `UZI_DIR_MIN_CONSENSUS = 40.0`（与 `UZI_MARK_MIN_CONSENSUS` 独立，**禁止互相引用**）。
+- 新增 `judge_uzi_direction(panel) -> dict`，三条件同时满足才标记 `D`：
+  ① `consensus_valid is True`；② `panel_consensus >= UZI_DIR_MIN_CONSENSUS`；③ `bullish > bearish`（方向票严格多于）。
+- 与 `judge_uzi_pass` 只在第③条不同（`U` 比 `strongly_buy+buy > avoid`，`D` 比 `bullish > bearish`），**两函数互不调用**。
+- 单票产物新增 `uzi_dir_mark`（`'D'` / `''`）、`uzi_dir_pass`、`uzi_dir_checks`；元数据新增 `dir_marked` / `dir_marked_codes` / `dir_rule`。
+- 本次实跑（`--date 2026-12-08`）：`U` **3 只**（600989 / 600415 / 605499），`D` **0 只**——
+  3 只 U 的第③条均为假（宝丰 13 vs 17、小商品城 10 vs 16、东鹏 10 vs 17），属「动作偏多、方向偏空」的典型分歧。
+
+### 三、报告（`_uzi_report.py`）
+
+- 横向对比主表新增「方向复核」列（12 → 13 列）；文末并列输出两套口径说明（`U` 与 `D` 各一段，明确「只差第③条」）。
+- 文件头 02/04 段同步补充两套口径说明与「禁止合并成一个标记」的约束。
+
+### 四、Dashboard 后端（`dashboard.py`）
+
+- `/api/uzi` 每行新增透传 `uzi_dir_mark` / `uzi_dir_pass` / `uzi_dir_checks`；**服务端仍不复算，只读产物**。
+- 文件头 04 段补充 `D` 口径说明（判定在评估层，本服务只透传）。
+
+### 五、前端（`dashboard_web/index.html`）
+
+- 「UZI 66 人评委复核」表新增「方向复核」列（15 → 16 列，位于「多/中/空」之后），失败行 colspan 同步 14 → 15。
+- 新增 `dirMark()` 渲染助手与 `.dmark` 样式（青色 `D` / 未通过灰 `-`），与 `.umark` 视觉可区分。
+- 复核表标题追加「方向复核 N 只」（读 `meta.dir_marked`）；个股弹层追加「UZI 方向复核」指标。
+- 复核表脚注追加一行口径解释（U 比动作票、D 比方向票，并列互不覆盖）。
+
+### 六、验证
+
+- `python -m py_compile _uzi_local_eval.py _uzi_report.py dashboard.py` → OK。
+- `python -m pytest tests/ -q` → **527 passed in 36.75s**。
+- `python _uzi_report.py` → 主表「方向复核」列 16 行全为 `—`，文末两段口径说明并存；`U` 仍 3 只（与 v5.6.9 完全一致）。
+- 服务实测（重启后）：`/api/uzi?date=2026-12-08` → `available=True`、`marked=3`、`dir_marked=0`；
+  600989 的 `uzi_dir_checks` 第③条 `pass=False`（`13 vs 17`），确认 D 未误标。
+
+## v5.6.9 (2026-12-09) — UZI 复核「U 标记」判定 + Dashboard U 列上线
+
+### 一、U 标记判定（`_uzi_local_eval.py`）
+
+- 新增模块顶部常量 `UZI_MARK_MIN_CONSENSUS = 40.0`（共识分下限，集中管理，PRM 20-40）。
+- 新增 `judge_uzi_pass(panel) -> dict`：三条件同时满足才标记 `U`，**全部基于 UZI 原生字段，不自造指标**：
+  ① `consensus_valid is True`（建模未失效）；
+  ② `panel_consensus >= UZI_MARK_MIN_CONSENSUS`；
+  ③ 买入票（`strongly_buy` + `buy`）严格多于回避票（`avoid`）。
+- 单票产物新增 `uzi_mark`（`'U'` / `''`）、`uzi_pass`（bool）、`uzi_pass_checks`（三条件逐项 `name/pass/detail`）。
+- 元数据新增 `marked`（数量）、`marked_codes`（代码清单）、`mark_rule`（阈值与口径快照）。
+- 本次实跑（`--date 2026-12-08`）：16 只全部评估成功，标记 **3 只**——宝丰能源 600989（共识 44.8）/ 小商品城 600415（44.5）/ 东鹏饮料 605499（41.9）。
+
+### 二、报告（`_uzi_report.py`）
+
+- 横向对比主表新增「U标记」列；文末追加 U 标记口径说明与本次符合标的清单（从 `meta.marked_codes` 读取，不重算）。
+
+### 三、Dashboard 后端（`dashboard.py`）
+
+- `/api/uzi` 每行新增透传 `uzi_mark` / `uzi_pass` / `uzi_pass_checks`；**服务端不复算阈值，只读产物**。
+- 文件头 04 段补充 U 标记口径说明（判定在评估层，本服务只透传）。
+
+### 四、前端（`dashboard_web/index.html`）
+
+- 主表格新增「U标记」列（19 → 20 列），行内渲染 `.umark` 徽标（`U` 高亮 / 未标记灰 `-`）。
+- 「UZI 66 人评委复核」表新增「U标记」列（14 → 15 列），失败行 colspan 同步调整。
+- 复核表标题行追加「U标记 N 只」（读 `meta.marked`）；个股弹层「估值财务」区追加「UZI 标记」指标。
+- 新增 `uzMark()` 渲染助手与 `.umark` 样式；文件头 04 段明确「U 标记只渲染后端字段，前端禁止复算」。
+- **按推荐日对齐修复**：新增 `uziFor(symbol, recDate)`，主表格与弹层改按行 `rec_date` 取 UZI 行，**禁止仅按代码匹配**。
+  原因：`/api/uzi` 只覆盖 `meta.rec_date` 一期，而主表格默认「全部日期」会混排多期行，
+  仅按代码匹配会把 2026-12-08 的 U 标记泄漏到 2026-11-27 的同代码行（实测 5 个 `U` 徽标 / 3 只真实标的）。
+- 空表提示 colspan（19 → 20）与 `available:false` colspan（14 → 15）同步修正。
+
+### 五、验证
+
+- `python -m py_compile _uzi_report.py dashboard.py` → OK。
+- `python -m pytest tests/ -q` → **527 passed in 39.35s**。
+- `python _uzi_report.py` → 报告主表 U 列输出 3 个 `U`（600989 / 600415 / 605499）。
+- 服务实测（重启后）：`/api/uzi?date=2026-12-08` → `available=True`、`marked=3`，`uzi_mark` 字段与报告一致。
+- 前端实测（Playwright，`_smoke_uzi_mark.py`，验证后已删除）：主表格 20 列 / UZI 表 15 列；「全部日期」34 行中 `U` 徽标 3 个（600989 / 600415 / 605499）；
+  切 2026-12-08 → 17 行 3 个 `U`；切 2026-11-27 → 17 行 0 个 `U` 且复核表提示「仅覆盖 2026-12-08」。
+- 影响范围：UZI 评估层产物字段与 Dashboard 展示层；**不触碰选股阈值、闸门判定与价位方案**。
+
+## v5.6.8 (2026-12-09) — 推荐池 UZI 复核落盘 + Dashboard `/api/uzi` 展示
+
+### 一、UZI 适配层按日期参数化（`_uzi_local_eval.py`）
+
+- 新增 CLI `--date` / `--codes` / `--limit`：缺省从 `recommend_pool` 取最新 `rec_date` 与当期标的清单，**不再硬编码某一期快照**；基准日 `TD` 随 `--date` 动态变化（原硬编码 `2026-11-03`）。
+- 产物改为三件：`uzi_eval_{rec_date}.json`（按日归档）、`uzi_eval.json`（最新别名）、`uzi_eval_meta.json`（`rec_date` / `codes` / `n` / `evaluated` / `failed` / `generated_at`）。
+- 本次实跑：2026-12-08 推荐池 16 只标的全部评估完成，失败 0。
+
+### 二、报告脚本去除导入副作用（`_uzi_report.py`）
+
+- 原 `from _uzi_local_eval import CODES` 改为读 `uzi_eval_meta.json['codes']`，不再在导入期拉起适配层重依赖。
+- 报告标题日期改从 `meta.rec_date` 读取（原硬编码 `2026-11-03`），位次变化对比正常输出。
+
+### 三、Dashboard 新增 `/api/uzi`（`dashboard.py`）
+
+- 新增只读接口：读取 `data/_uzi_review/uzi_eval.json` 与 `uzi_eval_meta.json`，**不在服务端重算任何评委分数或共识**。
+- 契约：产物缺失或 `date` ≠ meta `rec_date` 时返回 `available: false` + `reason`，**不返回错期数据**；单标的评估失败以 `error` 行保留，不隐藏。
+- 每行透出：`uzi_fundamental_score` / `uzi_consensus` / `verdict` / `consensus_valid` / `signal_distribution` / 四派 `school_scores` / `top_bullish` / `top_bearish`（各限 3 人）/ `model_invalid` / `excluded_investors` / `dcf_intrinsic` / `target_price`；按共识分倒序。
+- 新增常量 `UZI_TOP_INVESTORS = 3`（名单截断，集中管理）。
+
+### 四、前端展示（`dashboard_web/index.html`）
+
+- 主表格新增「UZI共识」列（19 列）；新增「UZI 66 人评委复核」表：基本面分 / 共识分 / 裁决 / 多中空分布 / 价值·技术·游资·科技四派共识 / 建模失效（含剔除票数）/ 最强多头空头。
+- 弹层「估值财务」区追加 UZI 基本面、UZI 共识、UZI 裁决三项指标。
+- UZI 表与主表**共用同一弹层下钻**；`available: false` 时复核表显示原因，主表 UZI 列留空。
+- **口径铁律**：UZI 共识与推荐池 `score` 为两套独立体系，**只并列展示，禁止加权合并成单一总分**（页面底部已标注）。
+
+### 五、验证
+
+- `python -m py_compile dashboard.py _uzi_report.py _uzi_local_eval.py` → OK。
+- `python -m pytest tests/ -q` → **527 passed**（同花顺外链门禁 23 项含在内）。
+- 服务实测：`/api/health` → `{"ok": true}`；`/api/uzi?date=2026-12-08` → `available: true`、`rows: 16`、`rec_date: 2026-12-08`；`/api/recommendations?date=2026-12-08` → 17 条；`/` 返回 31,997 字节页面且含 `uziBody` / `/api/uzi`。
+- 影响范围：Dashboard 展示层与 UZI 评估链路；**不触碰选股阈值、闸门判定与价位方案**。
+
+## v5.6.7 (2026-12-04) — skill 全量装到全局目录：所有项目可调用
+
+> 本轮**无业务代码改动**，只把 v5.6.6 已落地的 21 个上游仓库从项目内 `.trae/skills/` 扩到**用户级全局目录**，
+> 使本机任意项目（不限 `d:\Python\StockX`）都能触发同一批 skill。
+
+### 一、安装位置
+
+| 层 | 绝对路径 | 内容 | 规模 |
+|---|---|---|---|
+| 挂接层（skill 发现路径） | `C:\Users\Administrator\.trae\skills\` | **138 个 skill**：136 个 junction + 2 个既有实体目录（`a-stock-data`、`uzi`） | 目录项 138 |
+| 实体层 | `C:\Users\Administrator\.trae\external\` | 21 个上游仓库完整内容（与项目 `external/` 互为独立副本） | 23,696 文件 / 679.2 MB |
+
+- 实体层与挂接层**同在 `C:\Users\Administrator\.trae` 下（同盘符）**，junction 无需跨盘解析；`mklink /J` 实测 `returncode 0`、`readlink` 可解析、目标内文件可读。
+- 全局目录此前已有 2 个实体 skill（`a-stock-data` / `uzi`），本次未覆盖，仅新增 136 个 junction。
+- 项目侧 `.trae/skills/`（161 个）保持原样，不做删减。
+
+### 二、安装器新增能力（`course-factory/scripts/install_skills.py`）
+
+- **`--global`**：把 `EXTERNAL` / `SKILLS` 两个常量切换到 `~/.trae/external`、`~/.trae/skills`，其余逻辑（MANIFEST / 发现 / 挂接 / 报告）完全复用。
+- **种子复制（默认开启）**：全局目标缺失而项目 `external/<dir>` 已存在时，直接本地 `shutil.copytree`，**不再走网络**。本机实测 679 MB 复制 + 136 个 junction 创建总耗时约 1 分钟；要强制重新下载用 `--no-seed`。
+- 全局模式下 `no_link` 条目（`hyperframes-launches`）只落盘、不挂接，报告记 `SEED ... no_link`，不计入失败。
+
+### 三、未纳入全局的 skill（有意保留在项目内）
+
+| skill | 原因 |
+|---|---|
+| `crawl4ai` / `firecrawl` | 技能卡内固化 `d:\Python\StockX\.venv\Scripts\python.exe` 与 `crwl` CLI 绝对路径，依赖本项目 venv 里已装的 `crawl4ai 0.9.6` / `firecrawl-py 4.60.0`；复制到全局后在其他项目里**指令即失效**，故不复制 |
+| `course-{outline,content,narration,video}` / `archify` / `apple-diagram` 等 | 与本项目 `course-factory/` 流水线、`docs/diagrams/` 产物路径强绑定，属项目专属 |
+
+### 四、验证
+
+- 全局 138 个 skill 逐个校验 `SKILL.md` 存在 + front-matter 含 `name` / `description`：**138/138 通过，问题 0**（首次用截断 1,200 字符读取误报 3 个，改全文读取后归零）。
+- 抽查 6 个 junction 的 `Target` 与 `SKILL.md`：`diagram-design` → `external\diagram-design\skills\diagram-design`、`impeccable` → `external\impeccable\plugin\skills\impeccable`、`ui-ux-pro-max` → `external\ui-ux-pro-max-skill\.claude\skills\ui-ux-pro-max`、`company-valuation` → `external\finance-skills\plugins\market-analysis\skills\company-valuation`、`baoyu-infographic`、`humanizer-zh` 全部 `SKILL.md=True`。
+- 全局与项目同名 skill **138 个**（全局新增的 136 个 + 既有 2 个），即全局集合是项目集合的子集，无「仅全局有」的孤儿项。
+- `python -m pytest tests/ -q` → **527 passed**（见 `data/logs/pytest_after_global_skills.log`）。
+- 安装报告：`data/course_reports/skills_install_global_2026-12-04.txt`（清单项 21｜成功 21｜失败 0）；执行日志 `data/logs/skills_install_global_2026-12-04.log`。
+
+### 五、代价与后续建议
+
+- **磁盘**：C 盘可用空间 7.90 GB → 7.14 GB（实体层 679.2 MB）。项目侧 `external/` 与全局 `external/` 各存一份，如需回收可删除项目侧副本（junction 会随之失效，用 `--global --apply --keep` 之外的路径重装即可恢复）。
+- **重复可见（建议项，未执行）**：同一 skill 在项目 `.trae/skills/` 与全局 `~/.trae/skills/` 各挂一次，若 IDE 的 skill 列表出现同名重复条目，可只保留全局侧、删除项目侧对应 junction（`rmdir` 摘除不伤实体）。
+
+## v5.6.6 (2026-12-03) — 外部 skill 扩至 161 个：6 个仓库入仓（设计 / 金融 / 内容生产三线）
+
+> 本轮**无业务代码改动**，只扩工具链：把 GitHub 上 6 个 skill 仓库装进 `external/` 并以 junction 暴露到 `.trae/skills/`，
+> 后续做界面设计、A 股与美股金融分析、长文转多平台内容时可直接触发对应 skill，不必再查上游文档。
+
+### 一、新装仓库（6 个，`install_skills.py --apply --keep`）
+
+| 仓库 | 落地目录 | 规模 | 挂接 skill | 许可证 |
+|---|---|---|---|---|
+| `cathrynlavery/diagram-design` | `external/diagram-design/` | 823 文件 / 33.5 MB | 1（`diagram-design`） | MIT |
+| `op7418/Humanizer-zh` | `external/humanizer-zh/` | 9 文件 | 1（`humanizer-zh`） | MIT |
+| `pbakaus/impeccable` | `external/impeccable/` | 5,206 文件 / 99.2 MB | 1（`impeccable`） | Apache-2.0 |
+| `nextlevelbuilder/ui-ux-pro-max-skill` | `external/ui-ux-pro-max-skill/` | 778 文件 / 23.4 MB | 7 | MIT |
+| `himself65/finance-skills` | `external/finance-skills/` | 180 文件 / 0.9 MB | 25 | MIT |
+| `JimLiu/baoyu-skills` | `external/baoyu-skills/` | 938 文件 / 32.7 MB | 22 | MIT |
+
+- **合计新增 57 个 skill**（1+1+1+7+25+22），`.trae/skills/` 目录总数由 104 增至 **161**；MANIFEST 由 15 条增至 **21 条**。
+- 安装报告：`data/course_reports/skills_install_2026-12-03.txt`（清单项 21｜成功 4｜失败 0）；执行日志 `data/logs/skills_install_2026-12-03.log`。
+
+### 二、按用途分组（后续按需触发）
+
+| 分组 | skill | 用途 |
+|---|---|---|
+| 设计与文案 | `diagram-design` | 54 类编辑级图表，输出自包含 HTML + 内联 SVG |
+| 设计与文案 | `humanizer-zh` | 中文去 AI 味润色（空话 / 重复 / 模板化表达） |
+| 设计与文案 | `impeccable` | 设计品味与质量门禁：`shape`/`critique`/`audit`/`polish`/`distill`/`harden` 等 14 条命令，按 Persuade / Operate / Read / Experience 四种表面模式给口径 |
+| 设计与文案 | `ui-ux-pro-max` 及 6 子技能（`banner-design`/`brand`/`design`/`design-system`/`slides`/`ui-styling`） | 本地可检索的设计库：80 风格（51 active）、194 产品配色、74 字体配对、141 UX 规范、105 图标、25 图表类型、23 技术栈；`scripts/search.py` 可离线检索 |
+| 金融分析 | 25 个（`company-valuation`/`earnings-preview`/`earnings-recap`/`estimate-analysis`/`etf-premium`/`options-payoff`/`sepa-strategy`/`stock-correlation`/`stock-liquidity`/`yfinance-data`/`fintel-data`/`finance-sentiment`/`hormuz-strait`/`hyperliquid-reader`/`tradingview-mcp`/`tradingview-reader`/`discord-reader`/`linkedin-reader`/`opencli-reader`/`telegram-reader`/`twitter-reader`/`yc-reader`/`startup-analysis`/`saas-valuation-compression`/`generative-ui`） | 估值 / 财报 / 期权盈亏 / ETF 溢价 / 相关性 / 流动性 / 数据源与社媒读取；与本项目 `a-stock-data`、`uzi` 互补 |
+| 内容生产 | 22 个 `baoyu-*` | 长文配图、知识漫画、封面、信息图、小红书图卡、幻灯片、翻译、Markdown→HTML、公众号 / 微博 / X 发布、播客与 YouTube 转录总结 |
+
+### 三、安装器能力增强（`course-factory/scripts/install_skills.py`）
+
+- **新增 `subtree` 通道**：整仓 tarball 大到不可接受时，可只取仓库内某子目录（trees API 列文件 + 逐文件下载），并自动补取根目录 `LICENSE` / `NOTICE.md` / `README.md` 以便追溯许可证。
+- **新增 CDN 回退**：逐文件下载先走 jsDelivr，未命中再回落 `raw.githubusercontent.com`。
+- **新增搜索根 `plugins`**：支持 `plugins/<plugin>/skills/<skill>` 布局（`himself65/finance-skills` 即此结构），无需逐个写死路径。
+- **`--keep` 复核**：MANIFEST 21 条下，17 个既有仓库全部 `SKIP`，仅 4 个新仓库实际下载，未产生重复流量。
+
+### 四、实测踩坑（已写进脚本注释，避免重复）
+
+- **`subtree` 逐文件下载极慢**：`pbakaus/impeccable` 的 `plugin/skills/impeccable` 子目录约 2.3 MB / 63 文件，实测即便走 CDN 仍有约 **60 s/文件**（CDN 未命中回源），预估 30 分钟以上；中途只拉到 24 个文件即放弃，**改回整仓 tarball**（99.2 MB，约 2.5 分钟完成）。故 `subtree` 能力保留，但默认只在整仓真的大到不可接受时才用。
+- **整仓大小以 trees API 的 blob 汇总为准**：`pbakaus/impeccable` 此前按仓库页描述误判为约 950 MB，实际 `?recursive=1` 汇总 5,206 个 blob 共 **99.2 MB**，tarball 通道完全可接受。
+- **同名 skill 冲突**：`finance-skills` 内含 `skill-creator`，与本地既有同名 skill 冲突，MANIFEST 用 `pick` 显式排除，只挂其余 25 个。
+
+### 五、验证
+
+- `python -m pytest tests/ -q` → **527 passed**（79.35 s，日志 `data/logs/pytest_after_skills_install.log`），确认仅新增 `external/` 与 junction，未触碰业务链路。
+- 逐 skill 校验 `SKILL.md` 存在且 front-matter 含 `name` / `description`：**57/57 通过**，问题项 0。
+- `ui-ux-pro-max/scripts/search.py "saas dashboard" --domain style` 实跑命中 3 条（含 `data-dense-dashboard`），确认本地 CSV 检索链路可用。
+- `impeccable/SKILL.md` 抽查：14 条命令表 + 四种表面模式齐全，无需联网即可用。
+
+## v5.6.5 (2026-12-03) — 抓取能力入仓：`crawl4ai` + `firecrawl` 安装、浏览器就绪、双技能卡固化
+
+> 本轮**无业务代码改动**，只扩工具链：把「网页抓成 Markdown / 结构化 JSON」的两条路径装进 `.venv` 并写成技能卡，后续抓取任务不必再查文档。
+
+### 一、依赖安装（`.venv`，Python 3.12.10）
+
+| 包 | 版本 | 备注 |
+|---|---|---|
+| `crawl4ai` | 0.9.6 | 本地无头浏览器抓取；`httpx` 被连带由 0.25.2 升至 0.29.0 |
+| `firecrawl-py` | 4.60.0 | 云端爬虫 API 客户端 |
+
+- 安装日志：`data/logs/pip_scrape_install.log`（末尾确认两包安装成功）、`data/logs/pip_scrape_install.err`（仅 `vibe-trading-ai` 对 `fastmcp` / `pandas` 的两条历史约束提示，与本次无关）。
+- 已写入 `requirements.txt`（`crawl4ai>=0.9.6` / `firecrawl-py>=4.60.0`），环境重建不会丢失。
+- `crawl4ai-setup.exe` 已执行：Playwright Chromium + Patchright（undetected）下载完成；`crawl4ai-doctor.exe` 输出 `✅ Crawling test passed!`（fetch 3.73 s / scrape 0.20 s）。
+
+### 二、新增技能卡（`.trae/skills/`，本地自建，非 junction）
+
+- `.trae/skills/crawl4ai/SKILL.md`：环境事实表（解释器 / `crwl` CLI / `~/.crawl4ai` 缓存）、单页·批量（`MemoryAdaptiveDispatcher`）·`CacheMode` 五种取值·反爬与 JS 渲染参数·`fit_markdown` 清洗·`JsonCssExtractionStrategy` 的可复制代码、`crwl crawl` CLI 用法、8 条已知坑。
+- `.trae/skills/firecrawl/SKILL.md`：构造参数与六个接口签名、`Document` 字段清单、**免费层实测边界**、异常分流表、与 crawl4ai 的分工表。
+
+### 三、实测结论（写进技能卡，避免重复踩坑）
+
+- `crawl4ai`：`result.markdown` 为 `StringCompatibleMarkdown`（str 子类），`result.fit_markdown` **已废弃并移除**，须用 `result.markdown.fit_markdown`；未配 `content_filter` 时 `fit_markdown` 为空串（非抓取失败）。
+- `firecrawl`：**无 API key 时 `scrape` / `search` 可用**（实测 example.com 1.1 s、httpbin 3597 字符、docs.crawl4ai.com 18028 字符），`crawl` / `map` / `batch_scrape` 抛 `UnauthorizedError`（"not supported by the keyless free tier"）。
+
+### 四、验证
+
+- `python -m pytest tests/ -q` → **527 passed**（84.34 s），确认 `httpx` 升级未破坏既有链路（日志 `data/logs/pytest_after_scrape_libs.log`）。
+- `crawl4ai-doctor` 通过；`crwl crawl https://example.com -o md` 输出正常 Markdown。
+- 临时探针 `_smoke_crawl4ai.py` / `_smoke_firecrawl.py`：按用户要求**保留在仓库根**（未按 PRM 10-30 清理），已在 architecture.md 第 7 章登记为调试探针。
+
+## v5.6.4 (2026-12-02) — 图表嵌入能力固化：`apple-diagram` 技能卡扩至八种写法 + 新增 `embed-snippet.mjs`
+
+> 本轮**无业务代码改动**，只改工具链与文档：把「archify 产出的 HTML/SVG 怎么嵌进 Markdown、怎么调大小、怎么保留交互」全部实测并固化。
+
+### 一、`apple-diagram` 技能卡第六节重写
+
+- 从「四种写法」扩为 **八种**：SVG 固定宽 / SVG 响应式 / 静态图+HTML 交互入口 / iframe 纯图（`?embed=1`）/ iframe 全功能（工具栏·缩放·换主题·导出）/ `<object>` / PNG 兜底 / Obsidian `![[x.svg|660]]`。
+- 新增**选型表**（兼容性从高到低）与**兼容性矩阵**（GitHub·GitLab·VSCode·Typora·Obsidian·Notion·Word 逐项标注「实测 / 未实测」，未实测格子明确标注不当作结论）。
+- 新增 iframe 精确高度公式 `height = round((width-16) * viewBox高 / viewBox宽 + 16)`，并用 3 张图 × 3 种宽度（470/660/900）**9 组实测验证，公式值与 `documentElement.scrollHeight` 偏差 0px**。
+- 记入反例：`?embed=1` 下容器有 16px 横向内边距且 `body` 为 `overflow:hidden`，用 CSS `aspect-ratio` 会按 `16×(高/宽−1)` 产生偏差——竖长图多出空白、横宽图裁掉底部，故不推荐。
+
+### 二、新增脚本
+
+- `.trae/skills/apple-diagram/bin/embed-snippet.mjs`：读 SVG `viewBox`，一次性打印 5 段可直接粘贴的片段（含算好高度的 iframe），避免手算。
+
+### 三、文档落地
+
+- `D:\Backup\Documents\03-三层派发总纲.md`：三张图的点击链接由 `<slug>.svg` 改为 `<slug>.html`——内联仍是 SVG（保底），点开即进 archify 交互版（缩放/平移/换主题/按 `E` 导出）。
+
+### 四、验证
+
+- `python -m pytest tests/ -q` → **527 passed**（66.31 s）。
+- `embed-snippet.mjs` 对 3 张成品 SVG 实跑，输出高度与实测值一致（2145 / 2113 / 1738）。
+- 临时探针（`_probe_embed_height.mjs`、`.archify/`）已按 PRM 10-30 清理。
+
 ## v5.6.3 (2026-11-30) — 数据推进至 2026-11-27 + `securities.list_date` 回填 + `financials` 宽表全量派生
 
 > 本轮**无业务代码改动**，是「数据同步 + 结构性回填 + 选股重跑」轮次。核心日频表推进到
@@ -938,7 +1281,6 @@ block_trade    : API count=685,558 → 138 页 → 685,558 行（主键重复 0�
 - **筛选结果实测**（2026-11-03 全市场）：趋势跟随命中 38 只（首位 601857 中国石油 策略分 99.8）；红利低估值命中 39 只（首位 600351 亚宝药业 策略分 86.1，股息率 7.87%、PE 分位 1.4%、ROE 5 年均 7.2%/标准差 2.8pct、经营现金流/净利润 1.91、负债率 15%）
 - **端到端实跑**（`python top10_recommend.py`，基准日 2026-11-03）：候选池 5,020 → 硬约束出池 763（淘汰 4,257）；闸门后策略命中 趋势跟随 17 只 / 红利低估值 6 只（SSM 00-30：未过闸标的不参与策略加分，故少于全市场口径的 38/39）。最终 TOP10 中 **6 席来自策略加分**：中国中车（红利 47→总分 91.5，第 3）、东航物流（趋势 76→89.6，第 4）、中国铝业（红利 55→89.4，第 5）、越秀资本（红利 75→89.1，第 6）、益丰药房（趋势 92→87.2，第 9）、密尔克卫（趋势 95→87.2，第 10）；终检 `[硬约束] 终检通过: 10 只输出标的全部合规`
 - **验证**：`py_compile` 通过（`strategy_screens.py` / `dividend_low_vol.py` / `trend_follower.py` / `sync_financial_history.py` / `top10_recommend.py` / `test_migration_parity.py`）；`python -m pytest tests/ -q` → **215 passed**（0 失败）
-
 
 ## v5.2.5 (2026-11-04) — 全市场重新推荐（HC-2.0 + UZI，数据基准 2026-11-03）
 

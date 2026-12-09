@@ -187,8 +187,8 @@ python -m pytest tests/ -q        # 527 项
 | 路径 | 职责 | 归属 |
 |---|---|---|
 | `_check_constraints.py` | 硬约束专项自检：规则边界用例 + 全市场闸门统计 + 淘汰归因去重 + 终检正反向断言 | 应用层自检 |
-| `_uzi_local_eval.py` | UZI 适配层：用本地 DuckDB 组装 raw_data，直接调用原生 66 人评委打分；含建模失效检测与剔除 | 应用层评估 |
-| `_uzi_report.py` | 把 `data/_uzi_review/uzi_eval.json` 汇总为横向对比 Markdown | 应用层评估 |
+| `_uzi_local_eval.py` | UZI 适配层：用本地 DuckDB 组装 raw_data，直接调用原生 66 人评委打分；含建模失效检测与剔除；含**两套并列判定**——**U 标记（动作口径）** `judge_uzi_pass`（共识有效 + 共识分 ≥ `UZI_MARK_MIN_CONSENSUS` + 买入票多于回避票）与**方向复核 D（方向口径）** `judge_uzi_direction`（共识有效 + 共识分 ≥ `UZI_DIR_MIN_CONSENSUS` + `bullish > bearish`），两者只在第③条不同、互不调用，结果分别写入 `uzi_mark`/`uzi_pass`/`uzi_pass_checks` 与 `uzi_dir_mark`/`uzi_dir_pass`/`uzi_dir_checks` | 应用层评估 |
+| `_uzi_report.py` | 把 `data/_uzi_review/uzi_eval.json` 汇总为横向对比 Markdown（主表并列输出 U 标记与方向复核 D 两列，文末各附一段口径说明） | 应用层评估 |
 
 ### 7.3 运维工具与数据同步脚本（根目录，无 `_` 前缀）
 
@@ -256,13 +256,17 @@ python -m pytest tests/ -q        # 527 项
 |---|---|
 | `data/_top10_report.txt` | TOP10 综合推荐报告（每次运行覆盖） |
 | `data/_top10_report.log` | TOP10 运行日志（每次运行覆盖） |
-| `data/_uzi_review/uzi_eval.json` | 10 只标的 UZI 全维度评估原始结果 |
-| `data/_uzi_review/uzi_eval_report.md` | UZI 横向对比报告（含建模失效检测表） |
+| `data/_uzi_review/uzi_eval.json` | UZI 本地适配层**最新一次**评估的原始结果（`_uzi_local_eval.py` 每次运行覆盖，按 `{代码: 结果}` 组织） |
+| `data/_uzi_review/uzi_eval_{rec_date}.json` | 同一结果的按日归档副本（如 `uzi_eval_2026-12-08.json`），供 `--date` 回看历史期 |
+| `data/_uzi_review/uzi_eval_meta.json` | 元数据：`rec_date` / `codes` / `n` / `evaluated` / `failed` / `marked` / `marked_codes` / `mark_rule` / `generated_at`；Dashboard `/api/uzi` 以此判定日期是否匹配 |
+| `data/_uzi_review/uzi_eval_report.md` | UZI 横向对比报告（按 `meta.rec_date` 命名标题，含建模失效检测表与位次变化） |
 | `data/_uzi_review/uzi_eval_4stocks.json` | 4 只专项标的（600150/002432/000528/300015）UZI 全维度评估原始结果 |
 | `data/_uzi_review/uzi_eval_4stocks_report.md` | 4 只专项标的横向对比报告（含名词解释、闸门判定、数据可信度声明） |
 | `data/_uzi_review/uzi_eval_7stocks_20261114.json` | 7 只标的（605599/603236/601600/000001/600236/600377/603338）UZI lite 档评估的结构化原始结果：综合分 / 十派共识 / 行情财务 / K 线结构 / 建模摘要 / 风险 / 买点 / 数据缺口 / HTML 报告路径 |
 | `data/_uzi_review/uzi_eval_7stocks_20261114_report.md` | 同批 7 只的横向对比报告（总览表 / 十派共识矩阵 / 建模失效检测：LBO 恒为 21.7%、买点为现价×0.85·0.92·0.95 固定折扣、银行 DCF 不适用 / 数据缺口与置信度定级 / 分层结论） |
-| `data/_constraint_selfcheck.log` | `_check_constraints.py` 的完整自检输出（规则边界 + 闸门统计 + 淘汰归因 + 终检），PRM 30-20 要求的落盘证据 |
+| `data/_constraint_selfcheck.log` | `_check_constraints.py` 的完整自检输出（规则边界 + 闸门统计 + 淘汰归因 + 终检），PRM 30-20 要求的落盘证据 |
+| `data/favorites.json` | Dashboard 收藏夹用户数据（v5.8.0）：`{"version":1,"folders":[{"name","created_at","stocks":[{"code","name","note","added_at"}]}]}`；**唯一写入方为 `dashboard.py` 的 `POST /api/favorites`**（临时文件 + `os.replace` 原子替换，进程内 `_FAV_LOCK` 串行化）；`默认收藏` 恒存在、不可改名/删除；属**用户数据**（非可重建产物），删除即丢失全部收藏与注释 |
+| `data/logs/favorites_selfcheck.txt` | 收藏夹接口专项自检输出（GET 全量状态 + 全部动作正反例 + 落盘文件内容），PRM 30-20 要求的落盘证据 |
 | `data/ipo_list.json` | baostock 上市日期缓存（约 580KB，六列），`find_hist_gap.py` 的输入；由 `fetch_ipo_list.py` 刷新 |
 | `data/dividend_history_sync.log` | `scripts/sync_financial_history.py` 的追加式运行日志（候选池规模、补齐进度、写入行数），PRM 30-20 要求的落盘证据 |
 | `data/_sync_hot_stocks.log` | `scripts/_sync_hot_stocks.py` 的追加式运行日志（每日期抓取条数、题材频次 Top 15、写入 / 跳过计数） |
@@ -302,8 +306,8 @@ python -m pytest tests/ -q        # 527 项
 | 路径 | 职责 | 归属 |
 |---|---|---|
 | `stockx/recommend_pool.py` | 推荐股票池的生成 / 落库 / 查询：复用 `three_logic_screen` 的 `build_features` + `screen_a/b/c` + `price_plan_a/b/c`（**不复制任何选股阈值**），按 `(symbol, rec_date, logic_code)` 主键 UPSERT 写 `recommend_pool`；`list_dates` / `query_by_date` / `query_by_symbol` 三个只读查询供下游消费；CLI `--date` / `--days` / `--top` / `--apply`（缺省 dry-run） | 应用层·推荐池 |
-| `dashboard.py` | 推荐池 Web Dashboard 后端：标准库 `http.server` 本地只读服务（零新增依赖），仅经 `stockx.db.connect(read_only=True)` 读库，输出 `/api/dates`、`/api/recommendations`、`/api/stock/<symbol>`、`/api/health`；个股接口组装基础信息 / 估值财务 / K 线 / 资金流 / 技术位预判 / 推荐历史。**不重算选股判定与价位方案**，只做读库与组装；同花顺外链由 `ths_url()` 统一生成并随 `/api/stock/<symbol>` 返回（沪 17 / 深 33 / 北交所走个股页，映射唯一真相源在后端） | 应用层·展示出口 |
-| `dashboard_web/index.html` | Dashboard 前端单页：推荐池表格（按日期 / 关键词 / 逻辑筛选）+ 个股弹层（ECharts K 线含 MA 与支撑压力线、大资金流向柱线、价格预判卡片、推荐历史）。外链按钮直接消费后端 `ths_url`（**前端不再自算 marketId**），`window.open` 被拦截时弹提示。K 线图依赖 ECharts CDN，离线时降级为数值表格 | 应用层·展示出口 |
+| `dashboard.py` | 推荐池 Web Dashboard 后端：标准库 `http.server` 本地只读服务（零新增依赖），仅经 `stockx.db.connect(read_only=True)` 读库，输出 `/api/dates`、`/api/recommendations`、`/api/uzi`、`/api/stock/<symbol>`、`/api/health`、`/api/favorites`（GET 全量状态 / POST 动作）；个股接口组装基础信息 / 估值财务 / K 线 / 资金流 / 技术位预判 / 推荐历史。**不重算选股判定与价位方案**，只做读库与组装；`/api/uzi` **只读** `data/_uzi_review/uzi_eval.json` 与 `uzi_eval_meta.json`，不在服务端重算评委分数或共识，**U 标记 `uzi_mark` 由评估层判定后原样透传**；同花顺外链由 `ths_url()` 统一生成并随 `/api/stock/<symbol>` 返回（沪 17 / 深 33 / 北交所走个股页，映射唯一真相源在后端）；收藏夹落 `data/favorites.json`（临时文件 + `os.replace` 原子写、`_FAV_LOCK` 串行化、默认收藏夹恒存在不可改名/删除） | 应用层·展示出口 |
+| `dashboard_web/index.html` | Dashboard 前端单页：推荐池表格（按日期 / 关键词 / 逻辑筛选，含 `UZI共识` 与 `U标记` 列）+ 「UZI 66 人评委复核」表（基本面分 / 共识分 / `U标记` / 裁决 / 多中空分布 / 四派共识 / 建模失效 / 最强多头空头）+ 个股弹层（ECharts K 线含 MA 与支撑压力线、大资金流向柱线、价格预判卡片、推荐历史、UZI 三项指标 + U 标记）。UZI 共识与推荐池 `score` **并列展示、禁止加权合并**；`U标记` **只渲染后端 `uzi_mark`，前端不复算阈值，且按行 `rec_date` 与 `meta.rec_date` 对齐（禁止仅按代码匹配）**；外链按钮直接消费后端 `ths_url`（**前端不再自算 marketId**），`window.open` 被拦截时弹提示。K 线图依赖 ECharts CDN，离线时降级为数值表格。v5.8.0 新增收藏夹面板（`#favModal`）：自定义文件夹（新建 / 重命名 / 删除，默认收藏夹锁定）、按文件夹维护股票与注释（保存 / 移动 / 移除）、主表格 ★ 列与个股弹层「★ 收藏」一键加入或移除；读走 `GET /api/favorites`，写统一走 `POST /api/favorites` | 应用层·展示出口 |
 
 ### 7.6.2 Dashboard 运行方式与参数
 
@@ -320,20 +324,25 @@ python dashboard.py --host 127.0.0.1 --port 8765   # 显式写法，等价于默
 | `--host` | `127.0.0.1` | 监听地址 | **禁止**改 `0.0.0.0`：本服务无鉴权、无并发限流，暴露即公开全库 |
 | `--port` | `8765` | 监听端口 | 被占用会报 `Address already in use`，先停旧进程或换端口 |
 
-**HTTP 接口（全部 GET，返回 UTF-8 JSON；失败为 `{"ok": false, "error": "..."}`）**
+**HTTP 接口（返回 UTF-8 JSON；失败为 `{"ok": false, "error": "..."}`）。除收藏夹 `POST /api/favorites` 为唯一写入口外，其余接口均为 GET、只读**
 
 | 接口 | 查询参数 | 默认 | 说明 |
 |---|---|---|---|
 | `/api/health` | — | — | 健康检查，返回 `{"ok": true}` |
 | `/api/dates` | — | — | 推荐日期列表，含 `rows_n`（条数）/ `stocks_n`（只数） |
 | `/api/recommendations` | `date` / `symbol` / `q` / `limit` | `limit=500` | 三条件可任意组合；`q` 匹配代码 / 名称 / 逻辑关键词 |
-| `/api/stock/<symbol>` | `days` / `flow_days` | `250` / `60` | `days`=K 线交易日数（供 MA60 与近端高低点）、`flow_days`=资金流交易日数；`<symbol>` 必须 6 位数字，否则 400 |
+| `/api/uzi` | `date` | — | 只读 `data/_uzi_review/uzi_eval.json`（最新别名）与 `uzi_eval_meta.json`；产物缺失或 `date` ≠ meta `rec_date` 时返回 `available: false` 与 `reason`，**不返回错期数据**；每行透出 `uzi_mark` / `uzi_pass` / `uzi_pass_checks` 与 `uzi_dir_mark` / `uzi_dir_pass` / `uzi_dir_checks`，以及两套原始分布 `signal_distribution`（方向票）/ `vote_distribution`（动作票）（**原样透传产物，服务端不复算阈值、不合并口径**；两套标记并列、禁止合并） |
+| `/api/stock/<symbol>` | `days` / `flow_days` | `250` / `60` | `days`=K 线交易日数（供 MA60 与近端高低点）、`flow_days`=资金流交易日数；`<symbol>` 必须 6 位数字，否则 400 |
+| `/api/favorites` | — | — | 收藏夹全量状态：`folders`（每项含 `name` / `created_at` / `stocks[{code,name,note,added_at}]`）/ `codes`（去重收藏代码）/ `total` / `default_folder`；只读 `data/favorites.json`，文件缺失时返回空结构且默认收藏夹恒存在 |
+| `POST /api/favorites` | body = `{"action": "...", ...}` | — | 收藏夹唯一写入口：`add_folder` / `rename_folder` / `delete_folder` / `add_stock` / `update_note` / `move_stock` / `remove_stock` / `unfavorite`；校验失败返回 400（重名文件夹、非 6 位代码、改名/删除默认收藏夹），成功回传与 GET 同构的全量状态 |
 
 **运行约束**
 
 - 改 `dashboard.py`（含 `_THS_*` 常量）**必须重启进程**才生效；改 `index.html` 只需刷新浏览器（每次请求读盘）；
 - 同一端口只允许一个实例，重复启动需先停旧进程；
-- 无预热，首个 `/api/stock/<symbol>` 请求约 1~3 秒（每请求新建只读连接 + 多表查询），属正常；
+- 无预热，首个 `/api/stock/<symbol>` 请求约 1~3 秒（每请求新建只读连接 + 多表查询），属正常；
+- 收藏夹数据 `data/favorites.json` 为**用户数据**（非可重建产物）：备份/迁移须整文件拷贝，删除即丢失全部收藏与注释；
+- 收藏夹容量上限集中在 `dashboard.py` 顶部常量区（`_FAV_FOLDER_MAX=20` / `_FAV_NOTE_MAX=200` / `_FAV_NAME_MAX=40`），改阈值只改常量；
 - 前端图表依赖 ECharts CDN，离线环境下图表空白但表格与数值仍可用。
 
 **外链映射（`ths_url`）的完整实现范式**——含判定矩阵、五组 23 项验收门禁、全部实测输出、故障隔离表与迁移模板——见 [dashboard_rebuild_guide.md](dashboard_rebuild_guide.md)。改映射前先读该手册 30-20 与 80 两节。
@@ -370,12 +379,27 @@ topic → outline.json → content/*.md → narration.json → timeline.json →
 | `course-factory/scripts/validate_timeline.py` | 时间轴结构校验器：`CHECKS` 元组驱动 5 类校验（`scenes` 非空 / `scene_id` 唯一 / 时长在 `MIN_SCENE_SEC..MAX_SCENE_SEC` / 相邻场景 `GAP_EPS` 不重叠 / `cum` 单调且与累计和一致）。阈值全部为模块常量（PRM 20-40 集中口径），退出码 0=PASS 1=FAIL | 课程工厂·校验 |
 | `course-factory/scripts/build_timeline.py` | 时间轴生成器：逐句 TTS → 逐片 `ffprobe` 取真实时长 → 累加得 `start/end/cum`，再叠加 `SCENE_PAD`。**时长是量出来的，不是估出来的**（`--require-audio` 强制要求音频存在，缺 `ffprobe` 直接失败而非静默降级；无音频时才退化为 `SPEECH_RATE_CJK=4.5` / `LATIN=2.8` 字/秒估算，并在 `manifest.json` 标注 `estimated=true`） | 课程工厂·生成 |
 | `course-factory/scripts/review_video.py` | 成片审核器：`_audit_drift`（单场景漂移 >`DRIFT_WARN/FAIL`、累计漂移 >`CUM_DRIFT_FAIL`）、`_audit_scenes`（无配音场景计 WARN）、`_audit_video`（容器/流信息），渲染 Markdown 报告 | 课程工厂·审核 |
-| `course-factory/scripts/install_skills.py` | 外部 skill 安装器：`MANIFEST` 15 条（`repo` / `skill_paths` / `pick` / `dir` / `no_link`），经 `codeload.github.com` tarball 下载 → `tarfile` 解包到 `external/<dir>` → 在 `.trae/skills/<skill>` 建 **junction**（非 symlink，免管理员权限）。`--list` 干跑、`--apply` 安装、`--link-only` 只重挂、`--report` 落盘 | 课程工厂·安装 |
+| `course-factory/scripts/install_skills.py` | 外部 skill 安装器：`MANIFEST` 21 条（`repo` / `skill_paths` / `pick` / `dir` / `no_link` / `subtree` / `group` / `note`），经 `codeload.github.com` tarball 下载 → `tarfile` 解包到 `external/<dir>` → 在 `.trae/skills/<skill>` 建 **junction**（非 symlink，免管理员权限）。搜索根含 `skills` / `plugins`（后者支持 `plugins/<plugin>/skills/<skill>` 布局）。`subtree` 为「整仓过大时只取某子目录」的备用通道（trees API 列文件 + jsDelivr CDN 逐文件下载、未命中回落 raw）；**本机实测逐文件约 60 s/个，故默认仍走 tarball**。`--list` 干跑、`--apply` 安装、`--keep` 跳过已存在、`--link-only` 只重挂、`--report` 落盘。**`--global` 把实体层与挂接层整体切到 `~/.trae/external` + `~/.trae/skills`（所有项目可见）**，全局目标缺失而项目 `external/<dir>` 已存在时默认「种子复制」（`copytree`，不走网络），要强制重新下载用 `--no-seed` | 课程工厂·安装 |
 | `course-factory/templates/scene.{slide,code,terminal,diagram}.html` | 四类场景模板：均带 `data-scene-id`、纯本地字体栈、**零网络资源**（离线可渲染），供 `course-video` skill 填充 | 课程工厂·模板 |
 | `course-factory/examples/python-list-comprehension/` | 端到端样例（10 场景 / 32.09 s）：`narration.json` → `timeline.json` → `manifest.json`，另含 `fixtures/bad-timeline.json`（6 类错误各一处，用于验证校验器不漏报） | 课程工厂·样例 |
 | `.trae/skills/course-{outline,content,narration,video}/SKILL.md` | 四段流水线的 agent 技能卡（front-matter + Trigger / Instructions / Rules），与上面四个脚本一一对应 | 课程工厂·技能 |
 | `external/<owner>__<repo>/` | 第三方视频/教学 skill 仓库落地区（保持上游原样，不改动）。同名仓库用 `owner__repo` 区分，防止 `agent-skills` 类同名仓库互相覆盖 | 课程工厂·外部 |
-| `.trae/skills/<skill>/` | 指向 `external/` 的 junction 视图，当前 100 个 skill。删除 junction（`rmdir`）不会影响 `external/` 内的实体 | 课程工厂·外部 |
+| `.trae/skills/<skill>/` | 指向 `external/` 的 junction 视图，当前 **161 个 skill**（其中 57 个来自 v5.6.6 新装的 6 个仓库）。删除 junction（`rmdir`）不会影响 `external/` 内的实体 | 课程工厂·外部 |
+| `C:\Users\Administrator\.trae\skills\` + `C:\Users\Administrator\.trae\external\` | **全局 skill 目录（v5.6.7 起，项目外资产）**：挂接层 138 个（136 个 junction → 全局 `external/` 下 21 个上游仓库 + 2 个既有实体 `a-stock-data` / `uzi`），实体层 23,696 文件 / 679.2 MB。由 `install_skills.py --apply --keep --global` 生成，供**本机任意项目**调用；与项目内 `.trae/skills` 各自独立（同名 138 个，全局是项目集合的子集）。`crawl4ai` / `firecrawl` / `course-*` 因硬绑定本项目 venv 与产物路径**有意不复制到全局** | 全局工具·外部 |
+| `.trae/skills/archify/` | archify 技能本地安装（上游 `tt-a1i/archify` v3.3.3 的 `archify/` 包，Apache-2.0）：自带 JSON-IR 渲染器（`bin/`）、10 类图表 `schemas/`+`examples/`、渐进式 `references/`，`finalize` 串起 validate / deliver / check / browser-check 四道门禁。`SKILL.md` 已按本工程改写：front-matter 补中文触发词（架构图/流程图/时序图/ER图等）、CLI 绝对路径、explainer 仅按需、候选与证据落 `.archify/`、成品落 `docs/diagrams/`。**非 junction**，为独立副本；升级时整目录替换 | 工具·图表 |
+| `.trae/skills/apple-diagram/` | Apple 风格极简图表技能卡（本地自建，**非 junction**）：在 archify 之上固化「浅色极简五条原则 / `classic` 预设配方 / 语义→节点类型配色表（含实际 hex）/ 三级文字填法 / Markdown 八种嵌入写法（SVG 响应式·SVG 固定宽·点开看全图·iframe 纯图·iframe 全功能·object·PNG·Obsidian）+ 兼容性矩阵 / iframe 精确高度公式（实测 9/9 零偏差）/ 多图统一字号缩放公式 / 5 条已知坑 / 交付自检清单」，已验证案例指向 `docs/diagrams/src/` | 工具·图表 |
+| `.trae/skills/apple-diagram/bin/embed-snippet.mjs` | 读 SVG `viewBox` 后一次性打印 5 种可直接粘贴的 Markdown 嵌入片段（iframe 高度按 `(w-16)*h/w+16` 算好），供上图技能卡调用 | 工具·图表 |
+| `.trae/skills/crawl4ai/` | 本地无头浏览器抓取技能卡（本地自建，**非 junction**）：固化 crawl4ai 0.9.6 的环境事实（`.venv` 解释器 / `crwl` CLI / Patchright 浏览器 / `~/.crawl4ai` 缓存）、单页·批量·缓存·反爬·JS 渲染·`fit_markdown` 清洗·CSS 结构化抽取的可复制代码，以及 8 条已知坑（`result.fit_markdown` 已移除、升级后须重跑 `crawl4ai-setup`、缓存致内容陈旧等） | 工具·抓取 |
+| `.trae/skills/firecrawl/` | 云端爬虫 API 技能卡（本地自建，**非 junction**）：固化 firecrawl-py 4.60.0 的构造参数与 `scrape/crawl/map/search/batch_scrape/extract` 签名、`Document` 字段、免费层实测边界（无 key 仅 `scrape`/`search` 可用，`crawl`/`map`/`batch_scrape` 抛 `UnauthorizedError`）、异常分流表与降级到 crawl4ai 的分工表 | 工具·抓取 |
+| `_smoke_crawl4ai.py` | crawl4ai 冒烟探针：单页 `arun` + `CacheMode.BYPASS`，打印 `success/status_code`、`markdown` 类型与长度、`links`、`metadata`，用于验证浏览器与结果对象可用（用户要求保留，未按 PRM 10-30 清理） | 工具·抓取 |
+| `_smoke_firecrawl.py` | firecrawl 冒烟探针：匿名免费层下逐接口试打，区分 `scrape`/`search` 可用与 `crawl`/`map`/`batch_scrape` 的 `UnauthorizedError`（用户要求保留，未按 PRM 10-30 清理） | 工具·抓取 |
+| `external/diagram-design/skills/diagram-design/` | 编辑级图表 skill（MIT）：54 类图表（架构 / 流程 / 时序 / ER / 状态机 / 甘特 / 桑基 / Wardley / 鱼骨 / 用户旅程等），输出自包含 HTML + 内联 SVG/PNG，附 `.drawio` / Mermaid / Excalidraw / PlantUML 导入。与本地 `archify` / `apple-diagram` 的分工：本 skill 偏「一次成图、样式重」，archify 偏「JSON-IR 可复现 + 四道门禁」 | 工具·图表 |
+| `external/humanizer-zh/` | 中文去 AI 味润色 skill（MIT，SKILL.md 在仓库根）：针对空话 / 重复 / 模板化表达做改写，保留事实、确定程度与作者声音；**只润色不改事实**，不用于 AI 检测器判定 | 工具·文案 |
+| `external/impeccable/plugin/skills/impeccable/` | 设计品味与质量门禁 skill（Apache-2.0）：14 条命令（`shape` 先规划 UX/UI、`critique` 启发式评分、`audit` a11y/性能/响应式、`polish`/`bolder`/`quieter`/`distill`/`harden`/`onboard`/`animate` 等），按 Persuade / Operate / Read / Experience 四种表面模式给判断口径；`DESIGN.md` / `PRODUCT.md` 为跨会话的设计上下文载体 | 工具·设计 |
+| `external/ui-ux-pro-max-skill/.claude/skills/` | UI/UX 设计库（MIT，7 个 skill：`ui-ux-pro-max` 主技能 + `banner-design` / `brand` / `design` / `design-system` / `slides` / `ui-styling`）：`data/*.csv` 为可离线检索的结构化知识（80 风格 / 194 产品配色 / 74 字体配对 / 141 UX 规范 / 105 图标 / 20 GSAP 预设 / 25 图表类型 / 23 技术栈），入口 `scripts/search.py`（`--domain` 选域、`--design-system` 聚合出配色+字体+反模式） | 工具·设计 |
+| `external/finance-skills/plugins/*/skills/` | 金融分析 skill 组（MIT，25 个，按 plugin 分区）：`market-analysis`（估值 DCF/相对/SOTP、财报 preview/recap、一致预期修正、ETF 溢价、期权盈亏、SEPA、相关性、流动性、SaaS 估值压缩、`yfinance-data`）、`data-providers`（`fintel-data` 空头/借券/13F、`finance-sentiment`、`hormuz-strait`、`hyperliquid-reader`、`tradingview-{mcp,reader}`）、`social-readers`（Discord / LinkedIn / Telegram / Twitter / YC / `opencli-reader`）、`startup-tools`（`startup-analysis`）、`ui-tools`（`generative-ui`）。与本地 `a-stock-data`（A 股取数）、`uzi`（A/H/美研报）互补：本组偏美股与跨市场口径 | 工具·金融 |
+| `external/baoyu-skills/skills/` | 内容生产 skill 组（MIT，22 个 `baoyu-*`）：长文配图 / 知识漫画 / 封面 / 信息图 / 小红书图卡 / 幻灯片 / 翻译（三档）/ Markdown→HTML（含微信主题与 Mermaid 转 PNG）/ 公众号·微博·X 发布（Chrome CDP）/ 播客与 YouTube 转录总结 / `baoyu-diagram`（`scripts/*.ts` 需 `bun` 或 `npx -y bun`，本机 node v22 + npm 10.9 可用） | 工具·内容 |
+| `docs/diagrams/` | archify 成品图表产出目录（按需生成）：`<slug>.html` 交互版（可离线打开）、`<slug>.svg` 文档嵌入版、`src/<slug>.json` 可复现的 workflow 源（`finalize` 的输入）、`<slug>.finalize*.json` / `<slug>.browser-check.json` / `<slug>.delivery.json` 为四道门禁的证据文件。当前成品：`send-dispatch`、`socket-init`、`xdp-receive` | 文档·图表产出 |
 
 > **已知限制**：本机**未安装 `ffprobe`**，因此 `timeline.json` 当前全部为字/秒估算值（`estimated=true`）。
 > 安装 ffmpeg 后重跑 `build_timeline.py --require-audio` 与 `review_video.py` 才能获得真实时长的 PASS 结论。

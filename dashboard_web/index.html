@@ -11,13 +11,29 @@
   【02 数据来源】全部同源 GET，失败统一 {ok:false,error}
     /api/dates                     日期下拉框（含当日条数与股票数）
     /api/recommendations?date=&q=  主表格（另支持 symbol 与 limit）
+    /api/uzi?date=                 UZI 66 人评委复核（主表格「UZI共识/U标记」列 + 底部复核表）
     /api/stock/<symbol>            个股弹层（basic / metrics / kline / fund_flow / forecast / pool_history / ths_url）
 
   【03 交互结构】
     主表格：按日期下拉 + 关键词输入（防抖 350ms）+ 逻辑标签页（A/B/C 三套选股逻辑）筛选；
-    点行打开弹层，弹层四个页签：K 线（MA5/20/60 + 支撑压力虚线 + 成交量）/ 大资金流向（主力/超大单/大单 + 累计曲线）/ 价格预判 / 推荐历史。
+    点行打开弹层，弹层四个页签：K 线（MA5/20/60 + 支撑压力虚线 + 成交量）/ 大资金流向（主力/超大单/大单 + 累计曲线）/ 价格预判 / 推荐历史；
+    主表格下方为「UZI 66 人评委复核」表（按共识分倒序），点行复用同一弹层下钻。
 
   【04 关键口径】
+    - UZI 共识与推荐池 `score` 是**两套独立体系**：前端只并列展示，禁止加权合并成单一总分；
+    - **U 标记完全由后端产物决定**（`uzi_mark` 字段，判定逻辑在 `_uzi_local_eval.py` 的
+      `judge_uzi_pass`：共识有效 + 共识分达标 + 买入票多于回避票），前端只渲染，
+      **禁止在前端复算阈值或改写标记**；
+    - **方向复核 `D`（`uzi_dir_mark`）同理只渲染**，判定在 `judge_uzi_direction`：
+      共识有效 + 共识分达标 + 多头方向人数多于空头方向人数；
+      与 `U` 只差第③条（`U` 比动作档位 buy/avoid，`D` 比方向票 bullish/bearish），
+      **两套标记并列展示、禁止合并成一个标记**；
+    - **两套分布并列展示，禁止混用**：`signal_distribution` 渲染为「方向票(多/中/空)」，
+      `vote_distribution` 渲染为「动作票(买/避)」（买入 = `strongly_buy + buy`，与 `U` 第③条同口径，
+      悬停显示五档拆解）。二者都是后端原样字段，前端只做求和与格式化，**不得改口径或互相替代**；
+    - `/api/uzi` 只覆盖 `meta.rec_date` 一期，主表格「全部日期」会混排多期行，
+      故 UZI 行必须经 `uziFor(symbol, recDate)` **按行 `rec_date` 对齐**，禁止仅按代码匹配（会跨期泄漏标记）；
+    - `/api/uzi` 返回 `available:false` 时（未生成或日期不符）复核表显示原因，主表格 UZI 列留空；
     - 外链按钮只消费后端 `d.ths_url`，前端不再自算 marketId（映射唯一真相源在 dashboard.py 的 `_THS_*` 常量区）；
     - `window.open` 返回 null 表示被浏览器拦截，此时弹提示并给出可手动打开的 URL；
     - K 线红涨绿跌：itemStyle color=#ef4444（涨）/ color0=#22c55e（跌），与 A 股习惯一致；
@@ -117,6 +133,35 @@ tbody tr:hover{background:rgba(59,130,246,.08)}
 .loading{position:fixed;right:22px;bottom:22px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 16px;color:var(--muted);display:none;z-index:80}
 .loading.show{display:block}
 .err{color:#fecaca}
+.uzisec{margin-top:26px}
+.uzihead{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+.uzihead h2{font-size:16px;margin:0}
+.uzimeta{color:var(--muted);font-size:12px}
+.uzinote{color:var(--muted);font-size:12px;margin-top:8px}
+.warn{color:var(--warn)}
+.umark{display:inline-block;min-width:20px;padding:1px 7px;border-radius:5px;background:var(--accent);color:#fff;font-weight:700;font-size:12px;text-align:center}
+.umark.off{background:transparent;color:var(--muted);font-weight:400}
+.dmark{display:inline-block;min-width:20px;padding:1px 7px;border-radius:5px;background:#0d9488;color:#fff;font-weight:700;font-size:12px;text-align:center}
+.dmark.off{background:transparent;color:var(--muted);font-weight:400}
+.muted{color:var(--muted)}
+/* 收藏夹：主表格 ★ 列、收藏面板表单与行内注释输入 */
+.c{text-align:center}
+.star{cursor:pointer;font-size:15px;line-height:1;color:#3a4a66;transition:.15s;user-select:none}
+.star:hover{color:var(--warn)}
+.star.on{color:var(--warn)}
+.favn{display:inline-block;min-width:18px;padding:0 6px;margin-left:4px;border-radius:999px;background:var(--chip);color:var(--muted);font-size:12px}
+button:disabled{opacity:.45;cursor:not-allowed}
+button:disabled:hover{border-color:var(--line);color:var(--text)}
+.favform{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:2px 0 14px}
+.favform input{width:180px}
+.favform input#favNote{width:260px}
+.mini{padding:4px 10px;font-size:12px;border-radius:6px}
+.mini.danger{border-color:#7f1d1d;color:#fecaca}
+.miniSel{padding:4px 8px;font-size:12px;border-radius:6px;max-width:140px}
+.noteIn{width:100%;min-width:220px;background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:5px 9px;font-size:12px;color:var(--text)}
+.noteIn:focus{border-color:var(--accent)}
+.favtoolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-left:auto}
+.favcount{color:var(--muted);font-size:12px}
 </style>
 </head>
 <body>
@@ -126,6 +171,7 @@ tbody tr:hover{background:rgba(59,130,246,.08)}
     <div class="controls">
       <select id="dateSel" title="按推荐日期筛选"></select>
       <input id="search" placeholder="代码 / 名称 / 选股逻辑" />
+      <button id="btnFavs" title="打开收藏夹（自定义文件夹 / 注释）">★ 收藏夹<span class="favn" id="favCount">0</span></button>
       <button id="btnReset">重置</button>
       <button id="btnRefresh" class="primary">刷新</button>
     </div>
@@ -139,13 +185,37 @@ tbody tr:hover{background:rgba(59,130,246,.08)}
     <table>
       <thead>
         <tr>
+          <th class="c" title="点击 ★ 一键加入「默认收藏」">★</th>
           <th class="rl">推荐日</th><th class="rl">逻辑</th><th class="rl">代码</th><th class="rl">名称</th>
           <th>现价</th><th class="rl">买入区间</th><th>止损</th><th>目标1</th><th>目标2</th><th>盈亏比</th>
-          <th>PE</th><th>PE分位</th><th>股息率</th><th>ROE</th><th>总股本</th><th>EPS</th><th>BPS</th><th>评分</th>
+          <th>PE</th><th>PE分位</th><th>股息率</th><th>ROE</th><th>总股本</th><th>EPS</th><th>BPS</th><th>评分</th><th>UZI共识</th><th>U标记</th>
         </tr>
       </thead>
       <tbody id="tbody"></tbody>
     </table>
+  </div>
+
+  <div class="uzisec">
+    <div class="uzihead">
+      <h2>UZI 66 人评委复核</h2>
+      <div class="uzimeta" id="uziMeta"></div>
+    </div>
+    <div class="tablewrap">
+      <table>
+        <thead>
+          <tr>
+            <th class="rl">代码</th><th class="rl">名称</th><th class="rl">行业</th>
+            <th>UZI基本面</th><th>共识分</th><th>U标记</th><th class="rl">裁决</th><th>方向票(多/中/空)</th><th>动作票(买/避)</th><th>方向复核</th>
+            <th>价值派</th><th>技术派</th><th>游资派</th><th>科技派</th><th>建模失效</th>
+            <th class="rl">最强多头</th><th class="rl">最强空头</th>
+          </tr>
+        </thead>
+        <tbody id="uziBody"></tbody>
+      </table>
+    </div>
+    <div class="uzinote">UZI 共识为 66 位投资人评委的量化裁决，与推荐池评分体系相互独立，不做加权合并；共识分仅反映本地可复现维度。
+      <br>方向票＝每位评委的方向标签（多/中/空）；动作票＝每位评委的动作档位（买入/回避，买入含强买+买入，悬停看五档拆解）。
+      <br>U标记＝动作口径（买入票 &gt; 回避票）；方向复核 D＝方向口径（多头方向人数 &gt; 空头方向人数）；两者只差第三条，并列展示、互不覆盖。</div>
   </div>
 </main>
 
@@ -158,6 +228,7 @@ tbody tr:hover{background:rgba(59,130,246,.08)}
         <div class="badges" id="dBadges"></div>
       </div>
       <div class="actions">
+        <button id="btnFavDetail">★ 收藏</button>
         <button id="btnExternal">同花顺</button>
         <button data-close>关闭</button>
       </div>
@@ -187,11 +258,52 @@ tbody tr:hover{background:rgba(59,130,246,.08)}
   </div>
 </div>
 
+<div class="modal" id="favModal" style="z-index:60">
+  <div class="mask" data-fclose></div>
+  <div class="panel">
+    <div class="phead">
+      <div>
+        <h2>★ 收藏夹</h2>
+        <div class="badges"><span class="badge" id="favMeta">-</span></div>
+      </div>
+      <div class="actions">
+        <button id="btnNewFolder">新建文件夹</button>
+        <button data-fclose>关闭</button>
+      </div>
+    </div>
+    <div class="pbody">
+      <div class="tabs" id="favTabs"></div>
+      <div class="favtoolbar">
+        <span class="favcount" id="favFolderInfo"></span>
+        <button id="btnRenameFolder">重命名文件夹</button>
+        <button id="btnDelFolder" class="mini danger">删除文件夹</button>
+      </div>
+      <div class="favform">
+        <input id="favCode" placeholder="6 位代码" maxlength="6" />
+        <input id="favName" placeholder="名称（可空）" maxlength="40" />
+        <input id="favNote" placeholder="注释（可空，≤200 字）" maxlength="200" />
+        <button id="btnFavAdd" class="primary">加入当前文件夹</button>
+      </div>
+      <div class="tablewrap"><table>
+        <thead><tr><th class="rl">代码</th><th class="rl">名称</th><th class="rl">注释</th><th class="rl">加入时间</th><th class="c">操作</th></tr></thead>
+        <tbody id="favBody"></tbody>
+      </table></div>
+      <div class="uzinote">
+        收藏夹只保存在本机 <code>data/favorites.json</code>，不写 DuckDB、不影响选股结果；「默认收藏」为内置文件夹，不可改名或删除。
+        <br>同一只股票可在多个文件夹各存一条注释；主表格 ★ 一键加入「默认收藏」，再点一次则从<b>全部</b>文件夹移除。
+      </div>
+    </div>
+  </div>
+</div>
+
 <div class="loading" id="loading">加载中…</div>
 
 <script>
-/* 全局状态：rows=当前表格数据，dates=日期下拉，logic=当前逻辑页签（空=全部），detail=当前个股详情 */
-const state = { rows: [], dates: [], date: '', q: '', logic: '', detail: null };
+/* 全局状态：rows=当前表格数据，dates=日期下拉，logic=当前逻辑页签（空=全部），detail=当前个股详情，
+   uzi=UZI 复核结果（含 meta/rows/available），uziMap=代码→UZI 行（主表格列与弹层共用），
+   fav=收藏夹全量状态（folders/codes/default_folder），favFolder=收藏面板当前选中的文件夹 */
+const state = { rows: [], dates: [], date: '', q: '', logic: '', detail: null,
+                uzi: null, uziMap: {}, fav: null, favFolder: '' };
 /* ECharts 实例句柄：切换页签只 resize，关闭弹层时 dispose，避免重复 init 泄漏 */
 const charts = { k: null, flow: null };
 
@@ -216,6 +328,22 @@ async function api(url) {
   return data;
 }
 
+/* 写接口：唯一写路径是 POST /api/favorites；错误按后端返回的中文 error 原样提示 */
+async function postJson(url, body) {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (!res.ok || data.ok === false) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+
+/* 用户输入（文件夹名 / 注释）直接进 HTML 拼接，必须转义 */
+const esc = (s) => String(s === null || s === undefined ? '' : s)
+  .replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
 async function loadDates() {
   const data = await api('/api/dates');
   state.dates = data.dates || [];
@@ -231,13 +359,171 @@ async function loadRows() {
   if (state.q) qs.set('q', state.q);
   const data = await api('/api/recommendations?' + qs.toString());
   state.rows = data.rows || [];
+  await loadUzi();
   render();
+}
+
+/* UZI 复核结果：只读后端组装好的 JSON；失败（未生成/日期不符）只影响 UZI 列与复核表，不影响主表格 */
+async function loadUzi() {
+  const qs = new URLSearchParams();
+  if (state.date) qs.set('date', state.date);
+  try {
+    state.uzi = await api('/api/uzi?' + qs.toString());
+  } catch (e) {
+    state.uzi = { ok: false, available: false, meta: {}, rows: [], reason: e.message };
+  }
+  state.uziMap = {};
+  (state.uzi.rows || []).forEach(r => { if (r.code) state.uziMap[r.code] = r; });
 }
 
 function render() {
   renderStats();
   renderTabs();
   renderTable();
+  renderUzi();
+}
+
+/* ===== 收藏夹 ===== */
+
+const favCodes = () => (state.fav && state.fav.codes) || [];
+
+async function loadFavs() {
+  try {
+    state.fav = await api('/api/favorites');
+  } catch (e) {
+    state.fav = { ok: false, folders: [], codes: [], default_folder: '默认收藏', error: e.message };
+  }
+  renderFavs();
+}
+
+/* 写操作统一走 favPost：成功后后端回传全量状态，直接覆盖本地再整体重绘（不做增量猜测） */
+async function favPost(action, payload) {
+  const data = await postJson('/api/favorites', Object.assign({ action }, payload || {}));
+  state.fav = data;
+  renderFavs();
+  renderTable();
+  return data;
+}
+
+function favFolders() {
+  return (state.fav && state.fav.folders) || [];
+}
+
+function favCurrent() {
+  const folders = favFolders();
+  const def = (state.fav && state.fav.default_folder) || '默认收藏';
+  if (!folders.some(f => f.name === state.favFolder)) {
+    state.favFolder = folders.some(f => f.name === def)
+      ? def
+      : (folders[0] ? folders[0].name : '');
+  }
+  return folders.find(f => f.name === state.favFolder) || { name: state.favFolder, stocks: [] };
+}
+
+function renderFavs() {
+  const folders = favFolders();
+  const cur = favCurrent();
+  const total = favCodes().length;
+  $('favCount').textContent = total;
+  $('favMeta').textContent = state.fav && state.fav.ok === false
+    ? `读取失败：${state.fav.error}`
+    : `${folders.length} 个文件夹 · ${total} 只股票`;
+  $('favFolderInfo').textContent = cur.name
+    ? `当前文件夹「${cur.name}」共 ${cur.stocks.length} 只`
+    : '暂无文件夹';
+  $('favTabs').innerHTML = folders.map(f =>
+    `<div class="tab ${f.name === cur.name ? 'active' : ''}" data-folder="${esc(f.name)}">${esc(f.name)} · ${f.stocks.length}</div>`).join('');
+  $('favTabs').querySelectorAll('.tab').forEach(el => {
+    el.onclick = () => { state.favFolder = el.dataset.folder; renderFavs(); };
+  });
+  const isDefault = cur.name === ((state.fav && state.fav.default_folder) || '默认收藏');
+  $('btnRenameFolder').disabled = isDefault || !cur.name;
+  $('btnDelFolder').disabled = isDefault || !cur.name;
+
+  const tb = $('favBody');
+  if (!cur.stocks.length) {
+    tb.innerHTML = `<tr><td colspan="5"><div class="empty">该文件夹还没有股票。可在上方输入代码加入，或点主表格 ★ 一键加入「默认收藏」。</div></td></tr>`;
+    return;
+  }
+  tb.innerHTML = cur.stocks.map(s => {
+    const others = folders.filter(f => f.name !== cur.name)
+      .map(f => `<option value="${esc(f.name)}">${esc(f.name)}</option>`).join('');
+    return `<tr data-code="${s.code}">
+      <td class="l sym">${s.code}</td>
+      <td class="l">${esc(s.name) || '-'}</td>
+      <td class="l"><input class="noteIn" data-code="${s.code}" maxlength="200" value="${esc(s.note)}" placeholder="添加注释…" /></td>
+      <td class="l muted">${esc(s.added_at) || '-'}</td>
+      <td class="c">
+        <button class="mini" data-act="save" data-code="${s.code}">保存注释</button>
+        ${others ? `<select class="miniSel" data-act="move" data-code="${s.code}"><option value="">移动到…</option>${others}</select>` : ''}
+        <button class="mini danger" data-act="del" data-code="${s.code}">移除</button>
+      </td>
+    </tr>`;
+  }).join('');
+
+  /* 行点击下钻个股详情；操作控件（输入框 / 下拉 / 按钮）自行处理，不触发下钻 */
+  tb.querySelectorAll('tr[data-code]').forEach(tr => {
+    tr.onclick = (e) => {
+      if (e.target.closest('input,select,button')) return;
+      openDetail(tr.dataset.code);
+    };
+  });
+  tb.querySelectorAll('button[data-act]').forEach(btn => {
+    btn.onclick = async (e) => {
+      e.stopPropagation();
+      const code = btn.dataset.code;
+      try {
+        if (btn.dataset.act === 'save') {
+          const inp = tb.querySelector(`input[data-code="${code}"]`);
+          await favPost('update_note', { folder: cur.name, code, note: inp.value });
+        } else if (btn.dataset.act === 'del') {
+          if (!confirm(`从「${cur.name}」移除 ${code}？`)) return;
+          await favPost('remove_stock', { folder: cur.name, code });
+        }
+      } catch (err) { alert(err.message); }
+    };
+  });
+  tb.querySelectorAll('select[data-act="move"]').forEach(sel => {
+    sel.onchange = async () => {
+      if (!sel.value) return;
+      try {
+        await favPost('move_stock', { folder: cur.name, code: sel.dataset.code, to: sel.value });
+      } catch (err) { alert(err.message); }
+    };
+  });
+}
+
+function openFavs(prefill) {
+  if (prefill && prefill.code) {
+    $('favCode').value = prefill.code;
+    $('favName').value = prefill.name || '';
+  }
+  renderFavs();
+  $('favModal').classList.add('open');
+  document.body.style.overflow = 'hidden';
+  if (prefill && prefill.code) setTimeout(() => $('favNote').focus(), 0);
+}
+
+function closeFavs() {
+  $('favModal').classList.remove('open');
+  document.body.style.overflow = $('modal').classList.contains('open') ? 'hidden' : '';
+}
+
+/* 主表格 ★：已收藏（任一文件夹）则从全部文件夹移除，未收藏则加入「默认收藏」 */
+async function toggleFav(code) {
+  const on = favCodes().includes(code);
+  showLoading(true, on ? '取消收藏…' : '加入收藏…');
+  try {
+    if (on) {
+      await favPost('unfavorite', { code });
+    } else {
+      const row = state.rows.find(r => r.symbol === code) || {};
+      await favPost('add_stock', {
+        folder: (state.fav && state.fav.default_folder) || '默认收藏',
+        code, name: row.name || '',
+      });
+    }
+  } catch (e) { alert(e.message); } finally { showLoading(false); }
 }
 
 function renderStats() {
@@ -269,15 +555,62 @@ function renderTabs() {
   });
 }
 
+function uzMark(uz) {
+  return (uz && uz.uzi_mark)
+    ? '<span class="umark">U</span>'
+    : '<span class="umark off">-</span>';
+}
+
+/* 动作票型（动作口径）：强买+买入 记作「买入」，与 U 标记第③条同口径；
+   悬停显示五档完整拆解（强买/买入/关注/观望/回避），避免只有一个比值看不出构成 */
+function voteCell(r) {
+  const v = r.vote_distribution || {};
+  const sb = v.strongly_buy || 0, b = v.buy || 0;
+  const buy = sb + b, avoid = v.avoid || 0;
+  if (!Object.keys(v).length) return '<span class="muted">-</span>';
+  const tip = `强买 ${sb} · 买入 ${b} · 关注 ${v.watch || 0} · 观望 ${v.wait || 0} · 回避 ${avoid} · 跳过 ${v.skip || 0}`;
+  const cls = buy > avoid ? 'up' : (buy < avoid ? 'down' : '');
+  return `<span class="${cls}" title="${tip}">${buy}/${avoid}</span>`;
+}
+
+/* 方向复核标记（D）：后端 `uzi_dir_mark` 原样渲染，前端不复算阈值。
+   与 U 只在第③条不同（D 比 bullish > bearish，U 比 buy > avoid），两者并列、禁止合并 */
+function dirMark(uz) {
+  return (uz && uz.uzi_dir_mark)
+    ? '<span class="dmark">D</span>'
+    : '<span class="dmark off">-</span>';
+}
+
+/* UZI 结果按「推荐日」对齐：`/api/uzi` 只覆盖 meta.rec_date 一期，
+   主表格在「全部日期」视图下混有多期行，必须按行 rec_date 匹配，
+   禁止仅按代码匹配（否则会把 A 期的 U 标记泄漏到 B 期的同代码行） */
+function uziFor(symbol, recDate) {
+  const meta = (state.uzi && state.uzi.meta) || {};
+  if (!meta.rec_date) return {};
+  if (recDate) {
+    if (recDate !== meta.rec_date) return {};
+  } else {
+    const hit = (state.rows || []).some(r => r.symbol === symbol && r.rec_date === meta.rec_date);
+    if (!hit) return {};
+  }
+  return state.uziMap[symbol] || {};
+}
+
 function renderTable() {
   const rows = state.rows.filter(r => !state.logic || r.logic_code === state.logic);
   const tb = $('tbody');
   if (!rows.length) {
-    tb.innerHTML = `<tr><td colspan="18"><div class="empty">暂无推荐记录。可执行 <code>python -m stockx.recommend_pool --apply</code> 生成。</div></td></tr>`;
+    tb.innerHTML = `<tr><td colspan="21"><div class="empty">暂无推荐记录。可执行 <code>python -m stockx.recommend_pool --apply</code> 生成。</div></td></tr>`;
     return;
   }
-  tb.innerHTML = rows.map(r => `
+  const favSet = favCodes();
+  tb.innerHTML = rows.map(r => {
+    const uz = uziFor(r.symbol, r.rec_date);
+    const cons = (uz.uzi_consensus === null || uz.uzi_consensus === undefined) ? '-' : nf(uz.uzi_consensus, 1);
+    const on = favSet.includes(r.symbol);
+    return `
     <tr data-symbol="${r.symbol}">
+      <td class="c"><span class="star ${on ? 'on' : ''}" data-fav="${r.symbol}" title="${on ? '取消收藏（从全部文件夹移除）' : '加入收藏夹（默认收藏）'}">★</span></td>
       <td class="l">${r.rec_date || '-'}</td>
       <td class="l"><span class="logic ${r.logic_code}">${r.logic_code}</span></td>
       <td class="l sym">${r.symbol}</td>
@@ -296,7 +629,64 @@ function renderTable() {
       <td>${nf(r.eps, 3)}</td>
       <td>${nf(r.bps, 2)}</td>
       <td>${nf(r.score, 1)}</td>
-    </tr>`).join('');
+      <td>${cons}</td>
+      <td>${uzMark(uz)}</td>
+    </tr>`; }).join('');
+  tb.querySelectorAll('tr[data-symbol]').forEach(tr => {
+    tr.onclick = () => openDetail(tr.dataset.symbol);
+  });
+  tb.querySelectorAll('.star').forEach(el => {
+    el.onclick = (e) => { e.stopPropagation(); toggleFav(el.dataset.fav); };
+  });
+}
+
+/* UZI 复核表：按共识分倒序（后端已排序）；不可用时整表显示原因，不隐藏区块以免误判为「没跑」 */
+function renderUzi() {
+  const u = state.uzi || {};
+  const rows = u.rows || [];
+  const meta = u.meta || {};
+  const tb = $('uziBody');
+  $('uziMeta').textContent = u.available
+    ? `基准日 ${meta.rec_date} · 标的 ${meta.n} 只（成功 ${meta.evaluated} / 失败 ${meta.failed}）· U标记 ${meta.marked ?? 0} 只 · 方向复核 ${meta.dir_marked ?? 0} 只 · 生成于 ${meta.generated_at}`
+    : '';
+  if (!u.available) {
+    tb.innerHTML = `<tr><td colspan="17"><div class="empty">${u.reason || 'UZI 复核结果不可用'}</div></td></tr>`;
+    return;
+  }
+  const schools = ['A', 'D', 'F', 'H'];
+  const sc = (r, g) => {
+    const s = (r.school_scores || {})[g] || {};
+    return s.consensus === null || s.consensus === undefined ? '-' : nf(s.consensus, 1);
+  };
+  const inv = (list) => (list || []).map(m => `${m.name}(${nf(m.score, 0)})`).join('、') || '-';
+  tb.innerHTML = rows.map(r => {
+    if (r.error) {
+      return `<tr><td class="l sym">${r.code}</td><td colspan="16" class="err">评估失败</td></tr>`;
+    }
+    const sd = r.signal_distribution || {};
+    const invalid = r.model_invalid
+      ? `<span class="warn">是${r.excluded_investors ? '（剔除 ' + r.excluded_investors + ' 票）' : ''}</span>`
+      : '否';
+    const verdict = (r.consensus_valid === false)
+      ? `<span class="warn">${r.verdict || '-'}</span>`
+      : (r.verdict || '-');
+    return `
+    <tr data-symbol="${r.code}">
+      <td class="l sym">${r.code}</td>
+      <td class="l">${r.name || '-'}</td>
+      <td class="l">${r.industry || '-'}</td>
+      <td>${nf(r.uzi_fundamental_score, 1)}</td>
+      <td>${nf(r.uzi_consensus, 1)}</td>
+      <td>${uzMark(r)}</td>
+      <td class="l">${verdict}</td>
+      <td>${sd.bullish || 0}/${sd.neutral || 0}/${sd.bearish || 0}</td>
+      <td>${voteCell(r)}</td>
+      <td>${dirMark(r)}</td>
+      ${schools.map(g => `<td>${sc(r, g)}</td>`).join('')}
+      <td>${invalid}</td>
+      <td class="l">${inv(r.top_bullish)}</td>
+      <td class="l">${inv(r.top_bearish)}</td>
+    </tr>`; }).join('');
   tb.querySelectorAll('tr[data-symbol]').forEach(tr => {
     tr.onclick = () => openDetail(tr.dataset.symbol);
   });
@@ -346,6 +736,10 @@ function renderDetail(d) {
     const win = window.open(ths, '_blank');
     if (!win) alert('浏览器拦截了新窗口，请允许本页弹窗后重试，或手动打开：\n' + ths);
   };
+  /* 弹层「★ 收藏」= 打开收藏面板并预填代码/名称，用户可选文件夹、写注释后再确认加入 */
+  const favOn = favCodes().includes(d.symbol);
+  $('btnFavDetail').textContent = favOn ? '★ 已收藏' : '★ 收藏';
+  $('btnFavDetail').onclick = () => openFavs({ code: d.symbol, name: b.name || '' });
 
   const badges = [];
   if (b.industry) badges.push(`<span class="badge">${b.industry}</span>`);
@@ -374,6 +768,20 @@ function renderDetail(d) {
     ['营收同比', m.revenue_growth === null ? '-' : nf(m.revenue_growth, 2) + '%'],
     ['财报期', m.report_date || '-'],
   ];
+  const uz = uziFor(d.symbol);
+  if (uz.code) {
+    items.push(['UZI 基本面', nf(uz.uzi_fundamental_score, 1)]);
+    items.push(['UZI 共识', nf(uz.uzi_consensus, 1)]);
+    items.push(['UZI 裁决', uz.verdict || '-']);
+    items.push(['UZI 标记', uz.uzi_mark ? 'U（动作口径通过）' : '未标记']);
+    items.push(['UZI 方向复核', uz.uzi_dir_mark ? 'D（方向口径通过）' : '未通过']);
+    const vd = uz.vote_distribution || {};
+    if (Object.keys(vd).length) {
+      const buy = (vd.strongly_buy || 0) + (vd.buy || 0);
+      items.push(['UZI 动作票', `买 ${buy} / 避 ${vd.avoid || 0}`]);
+      items.push(['UZI 动作五档', `强买${vd.strongly_buy || 0} 买入${vd.buy || 0} 关注${vd.watch || 0} 观望${vd.wait || 0} 回避${vd.avoid || 0}`]);
+    }
+  }
   $('dMetrics').innerHTML = items.map(([k, v]) =>
     `<div class="metric"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
 
@@ -566,13 +974,53 @@ $('btnReset').onclick = () => {
 };
 $('btnRefresh').onclick = async () => {
   showLoading(true, '刷新推荐池…');
-  try { await loadDates(); await loadRows(); } catch (e) { alert(e.message); } finally { showLoading(false); }
+  try { await loadFavs(); await loadDates(); await loadRows(); } catch (e) { alert(e.message); } finally { showLoading(false); }
 };
 document.querySelectorAll('#dTabs .dtab').forEach(el => {
   el.onclick = () => switchPane(el.dataset.pane);
 });
 document.querySelectorAll('[data-close]').forEach(el => { el.onclick = closeModal; });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+document.querySelectorAll('[data-fclose]').forEach(el => { el.onclick = closeFavs; });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if ($('favModal').classList.contains('open')) closeFavs();
+  else closeModal();
+});
+
+/* ===== 收藏夹交互绑定 ===== */
+$('btnFavs').onclick = () => openFavs();
+$('btnNewFolder').onclick = async () => {
+  const name = prompt('新文件夹名称（≤20 字）');
+  if (!name || !name.trim()) return;
+  try { await favPost('add_folder', { name: name.trim() }); state.favFolder = name.trim(); renderFavs(); }
+  catch (e) { alert(e.message); }
+};
+$('btnRenameFolder').onclick = async () => {
+  const cur = favCurrent();
+  const name = prompt('重命名文件夹', cur.name);
+  if (!name || !name.trim() || name.trim() === cur.name) return;
+  try { await favPost('rename_folder', { folder: cur.name, name: name.trim() }); state.favFolder = name.trim(); renderFavs(); }
+  catch (e) { alert(e.message); }
+};
+$('btnDelFolder').onclick = async () => {
+  const cur = favCurrent();
+  if (!confirm(`删除文件夹「${cur.name}」？其中的 ${cur.stocks.length} 只股票会一并移除（仅影响收藏，不影响选股）。`)) return;
+  try { await favPost('delete_folder', { folder: cur.name }); state.favFolder = ''; renderFavs(); }
+  catch (e) { alert(e.message); }
+};
+$('btnFavAdd').onclick = async () => {
+  const code = $('favCode').value.trim();
+  if (!/^[0-9]{6}$/.test(code)) { alert('请输入 6 位股票代码'); return; }
+  try {
+    await favPost('add_stock', {
+      folder: state.favFolder, code,
+      name: $('favName').value.trim(), note: $('favNote').value.trim(),
+    });
+    $('favCode').value = ''; $('favName').value = ''; $('favNote').value = '';
+  } catch (e) { alert(e.message); }
+};
+$('favNote').onkeydown = (e) => { if (e.key === 'Enter') $('btnFavAdd').click(); };
+$('favCode').onkeydown = (e) => { if (e.key === 'Enter') $('btnFavAdd').click(); };
 window.addEventListener('resize', () => {
   if (charts.k) charts.k.resize();
   if (charts.flow) charts.flow.resize();
@@ -580,8 +1028,8 @@ window.addEventListener('resize', () => {
 
 (async function init() {
   showLoading(true, '加载推荐池…');
-  try { await loadDates(); await loadRows(); } catch (e) {
-    $('tbody').innerHTML = `<tr><td colspan="18"><div class="empty err">${e.message}</div></td></tr>`;
+  try { await loadFavs(); await loadDates(); await loadRows(); } catch (e) {
+    $('tbody').innerHTML = `<tr><td colspan="21"><div class="empty err">${e.message}</div></td></tr>`;
   } finally { showLoading(false); }
 })();
 </script>
