@@ -4,15 +4,15 @@ r"""_uzi_report.py — 把 `uzi_eval.json` 汇总成横向对比 Markdown 表（
   层归属：**UZI 交叉复核链的报告层**（`_uzi_local_eval.py` 的下游消费者）。
   上游输入：`data/_uzi_review/uzi_eval.json`（由 `_uzi_local_eval.py` 产出）、
            `data/_uzi_review/_calib_real.txt`（可选，UZI 线上抓取的校准基准）、
-           `_uzi_local_eval.CODES`（StockX 原排名，用于位次变化对比）。
+           `data/_uzi_review/uzi_eval_meta.json` 的 `codes`（StockX 原排名，用于位次变化对比）。
   下游：无（纯报告生成脚本）。
   **定位说明**：这是「用另一套评委体系复核 StockX 榜单」的**交叉验证工具**，
   不是选股链路的一部分。
 
 【02 作用与目的】
   把逐票的 UZI 复核结果（JSON）转成**人可读的横向对比表**，共 9 个板块：
-    1. **66 人评委横向对比**：UZI 基本面分 / 共识分 / 多中空票型 /
-       好空心证% / 四大流派（A 价值 / D 技术 / F 游资 / H 科技）共识分；
+    1. **66 人评委横向对比**：UZI 基本面分 / 共识分 / 多中空票型 / U 标记（动作口径）/
+       方向复核标记（方向口径 `D`）/ 好空心证% / 四大流派（A 价值 / D 技术 / F 游资 / H 科技）共识分；
     2. **估值 / 质量 / 技术关键字段**：PE / PE 5 年分位 / 5 年中位 / PB / ROE /
        净利率 / 负债率 / 收入 TTM / 归母 TTM / 增速 / Stage / RSI / 市值 / 换手；
     3. **各维度得分**（UZI 22 维，满分 10）+ 权重；
@@ -44,11 +44,15 @@ r"""_uzi_report.py — 把 `uzi_eval.json` 汇总成横向对比 Markdown 表（
     `dcf_invalid` 为真时，**DCF 内在价值 / 目标价一律输出「已剔除」**，
     **禁止把失效模型的数字继续透出**；末尾统计
     `inv_n`（失效只数）/ `dcf_n` / `irr_n` / `ex_n`（剔除票数）；
-  - **`STOCKX_TOP10` 从 `_uzi_local_eval` 导入**：位次变化基于
+  - **`STOCKX_TOP10` 从 `uzi_eval_meta.json` 的 `codes` 读取**：位次变化基于
     「StockX 原排名（列表下标 +1）」与「UZI 共识排名」之差，`delta > 0` 为 ↑（上升）；
   - **保真度校验用正则 `基本面分 (\d+\.?\d*)` / `共识 (\d+\.?\d*)`**：
     从 `_calib_real.txt` 中抽取线上值，与本地值做差 ——
-    **正则失配时退化为 `—`**（不报错）。
+    **正则失配时退化为 `—`**（不报错）；
+  - **U 标记（动作口径）与方向复核（方向口径）并列展示**：
+    `U` = 共识有效 + 共识分 ≥ `mark_rule.min_consensus` + `buy > avoid`；
+    `D` = 共识有效 + 共识分 ≥ `dir_rule.min_consensus` + `bullish > bearish`。
+    **两者只在第③条不同，禁止合并成一个标记**（合并即改变 U 的语义）。
 
 【05 限制与已知缺陷】
   - **脚本无 `main()` / 无 `if __name__ == '__main__'`，全部逻辑在模块顶层**：
@@ -56,12 +60,11 @@ r"""_uzi_report.py — 把 `uzi_eval.json` 汇总成横向对比 Markdown 表（
   - **`lines` 构建后未落盘**：脚本跑完**只在内存里有 markdown**，
     终端看不到结果（需调用方自行 `write_text`，实际是一次性脚本的遗留问题）；
   - **`ROOT = Path(r'd:\Python\StockX')` 硬编码**（违反 PRM 20-10）；
-  - **`from _uzi_local_eval import CODES as STOCKX_TOP10` 在文件中部导入**：
-    会**触发 `_uzi_local_eval` 的导入期代码**（含 `sys.path` 注入、重依赖加载），
-    代价大且耦合高（应只读其输出的 JSON）；
+  - **原 `from _uzi_local_eval import CODES` 已改为读 `uzi_eval_meta.json`**：
+    不再触发适配层的导入期副作用；代价是 meta 缺失时原排名表退化为 `—`；
   - **`DIM_NAMES` 只覆盖 19 维**：20–22 维在表中显示英文 key，可读性打折；
-  - **标题「UZI 66 人评委横向对比（本地数据驱动，2026-11-03）」日期硬编码**：
-    换期复盘需改代码；
+  - **报告标题日期已改为从 `uzi_eval_meta.json` 的 `rec_date` 读取**：
+    meta 缺失时标题日期退化为 `—`（不再硬编码某期基准日）；
   - **`sc()` 内部函数在 for 循环里重复定义**：每次迭代重建闭包（性能无关紧要，
     但属非惯用写法）；
   - **正则 `(\d+\.?\d*)` 对负数/科学计数法失配**：线上分若为负值会取错（概率低）；
@@ -73,9 +76,9 @@ r"""_uzi_report.py — 把 `uzi_eval.json` 汇总成横向对比 Markdown 表（
     并把 `lines` 结果 `write_text` 到 `data/_uzi_review/uzi_report.md`（PRM 30-20）。
   - **必修**：`ROOT` 改 `Path(__file__).resolve().parent`（PRM 20-10）。
   - **必修**：`DIM_NAMES` 补齐 20/21/22 维名称。
-  - **建议**：`STOCKX_TOP10` 改为从 `data/` 下的榜单产物读取，
-    避免 `import _uzi_local_eval` 带来的重依赖与导入期副作用。
-  - **建议**：报告标题日期改为从 `uzi_eval.json` 内的 `trade_date` 字段读取。
+  - **建议**：`STOCKX_TOP10` 已改为从 `uzi_eval_meta.json` 读取，
+    不再 `import _uzi_local_eval`（消除重依赖与导入期副作用）。
+  - **已完成**：报告标题日期改为从 `uzi_eval_meta.json` 的 `rec_date` 读取。
 """
 import json
 from pathlib import Path
@@ -83,14 +86,17 @@ from pathlib import Path
 ROOT = Path(r'd:\Python\StockX')
 OUT = ROOT / 'data' / '_uzi_review'
 data = json.loads((OUT / 'uzi_eval.json').read_text(encoding='utf-8'))
+META = OUT / 'uzi_eval_meta.json'
+meta = json.loads(META.read_text(encoding='utf-8')) if META.exists() else {}
+REC_DATE = meta.get('rec_date', '—')
 
 rows = [v for v in data.values() if 'error' not in v]
 rows.sort(key=lambda x: -(x.get('uzi_consensus') or -1))
 
 lines = []
-lines.append('## UZI 66 人评委横向对比（本地数据驱动，2026-11-03）\n')
-lines.append('| # | 代码 | 名称 | 行业 | UZI基本面 | 共识分 | 票型(多/中/空) | 好空心证% | 价值派 | 技术派 | 游资派 | 科技派 |')
-lines.append('|---|------|------|------|-----------|--------|----------------|-----------|--------|--------|--------|--------|')
+lines.append(f'## UZI 66 人评委横向对比（本地数据驱动，{REC_DATE}）\n')
+lines.append('| # | 代码 | 名称 | 行业 | UZI基本面 | 共识分 | U标记 | 票型(多/中/空) | 方向复核 | 好空心证% | 价值派 | 技术派 | 游资派 | 科技派 |')
+lines.append('|---|------|------|------|-----------|--------|-------|----------------|----------|-----------|--------|--------|--------|--------|')
 for i, r in enumerate(rows, 1):
     sd = r.get('signal_distribution') or {}
     ss = r.get('school_scores') or {}
@@ -100,8 +106,25 @@ for i, r in enumerate(rows, 1):
     lines.append(
         f'| {i} | {r["code"]} | {r.get("name")} | {r.get("industry") or "—"} | '
         f'{r.get("uzi_fundamental_score")} | {r.get("uzi_consensus")} | '
+        f'{r.get("uzi_mark") or "—"} | '
         f'{sd.get("bullish",0)}/{sd.get("neutral",0)}/{sd.get("bearish",0)} | '
+        f'{r.get("uzi_dir_mark") or "—"} | '
         f'{r.get("hollow_pct")} | {sc("A")} | {sc("D")} | {sc("F")} | {sc("H")} |')
+
+marked = [r for r in rows if r.get('uzi_mark')]
+marked_txt = '、'.join(f'{r["code"]} {r.get("name")}' for r in marked) or '无'
+rule = meta.get('mark_rule') or {}
+dir_rule = meta.get('dir_rule') or {}
+dir_rows = [r for r in rows if r.get('uzi_dir_mark')]
+dir_txt = '、'.join(f'{r["code"]} {r.get("name")}' for r in dir_rows) or '无'
+lines.append(f'\n> **U 标记口径（动作口径）**：共识有效 + 共识分 ≥ {rule.get("min_consensus", "—")} '
+             f'+ 买入票（强买+买入）严格多于回避票，三条件同时满足才标记 `U`。'
+             f'本次 {len(rows)} 只中 **{len(marked)} 只**符合：{marked_txt}。')
+lines.append(f'> **方向复核口径（方向口径，`D`）**：共识有效 + 共识分 ≥ {dir_rule.get("min_consensus", "—")} '
+             f'+ 多头方向人数严格多于空头方向人数（`bullish > bearish`）。'
+             f'本次 {len(rows)} 只中 **{len(dir_rows)} 只**符合：{dir_txt}。'
+             f'两套口径只在第③条不同：`U` 比动作档位（buy vs avoid），`D` 比方向票（bullish vs bearish），'
+             f'**并列展示、互不覆盖**。')
 
 lines.append('\n## 估值 / 质量 / 技术 关键字段\n')
 lines.append('| 代码 | 名称 | PE | PE 5年分位 | 5年中位 | PB | ROE | 净利率 | 负债率 | 收入TTM(亿) | 归母TTM(亿) | 增速 | Stage | RSI | 市值(亿) | 换手% |')
@@ -135,7 +158,8 @@ for k in dim_keys:
     lines.append(f'| {name} | {d0.get("weight")} | ' + ' | '.join(vals) + ' |')
 
 lines.append('\n## StockX 原排名 vs UZI 共识排名\n')
-from _uzi_local_eval import CODES as STOCKX_TOP10
+_meta = OUT / 'uzi_eval_meta.json'
+STOCKX_TOP10 = json.loads(_meta.read_text(encoding='utf-8'))['codes'] if _meta.exists() else []
 stockx_rank = {c: i + 1 for i, c in enumerate(STOCKX_TOP10)}
 uzi_rank = {r['code']: i + 1 for i, r in enumerate(rows)}
 lines.append('| 代码 | 名称 | StockX 排名 | UZI 共识排名 | 位次变化 |')

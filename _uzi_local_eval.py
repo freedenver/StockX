@@ -32,15 +32,25 @@ r"""_uzi_local_eval.py — 用本地 DuckDB 数据复跑 UZI 引擎，产出 66 
     - `evaluate` / `summarize`：单票评分与摘要。
 
 【03 输入 / 输出】
-  CLI：`python _uzi_local_eval.py`（无参数）。
-  输入：`stockx.duckdb` 的 `financials_raw` / 行情 / 资金流 / 估值等表（`TD = 2026-11-03`）。
-  输出：`data/_uzi_review/uzi_eval.json`（UTF-8，`indent=2`，`default=str` 兜底序列化）。
+  CLI：`python _uzi_local_eval.py [--date YYYY-MM-DD] [--codes 600600,000999] [--limit N]`
+    --date   推荐日，缺省取 `recommend_pool` 最新 `rec_date`；同时作为全链基准日 `TD`；
+    --codes  逗号分隔的代码清单，缺省从 `recommend_pool` 该日去重取；
+    --limit  只评估前 N 只（按代码升序），缺省 0 = 全部。
+  输入：`stockx.duckdb` 的 `recommend_pool`（标的清单）+ `financials_raw` / 行情 /
+       资金流 / 估值等表（`TD` 由 `--date` 决定）。
+  输出（UTF-8，`indent=2`，`default=str` 兜底序列化）：
+    - `data/_uzi_review/uzi_eval_{rec_date}.json`：按推荐日归档的原始结果；
+    - `data/_uzi_review/uzi_eval.json`：最新一次结果的固定别名（供 `_uzi_report.py` 与
+      `dashboard.py` 的 `/api/uzi` 消费）；
+    - `data/_uzi_review/uzi_eval_meta.json`：`rec_date` / `codes` / `n` / `generated_at`。
+  单票结果字段 `uzi_mark`（`'U'` / `''`）、`uzi_pass`（bool）、`uzi_pass_checks`
+  （三条件逐项通过情况）由 `judge_uzi_pass` 计算，供 Dashboard 标记使用。
   退出码：`main()` 恒返回 0；**单票失败不中断全批**（记入 `error` 字段）。
 
 【04 关键口径】
-  - **`CODES` 硬编码 10 只**：是**某一期榜单的快照**（与 `deep_analyze_top10_v2.py`
-    的 `TOP10_CODES` **不是同一批**，两者各自维护，易错配）；
-  - **`TD = date(2026, 11, 3)`**：基准日硬编码，全链路**单一基准日**；
+  - **标的清单来自 `recommend_pool` 当日去重代码**（`CODES` 仅作为运行时载体，
+    `main()` 用 `CODES[:] = ...` 原地填充，保持 `_uzi_report.py` 的导入兼容）；
+  - **`TD`（基准日）由 `--date` 决定**：全链路**单一基准日**，缺省 `TD_DEFAULT`；
   - **`YI = 1e8`**：亿元换算常量（财报单位统一到「亿」）；
   - **财务字段名常量**（`REV` / `NP_PARENT` / `NP_ALL` / `EQUITY_PARENT` /
     `ASSET` / `LIAB` / `OCF` / `CAPEX` / `RD` / `EBIT_PROFIT` 等）：
@@ -63,7 +73,20 @@ r"""_uzi_local_eval.py — 用本地 DuckDB 数据复跑 UZI 引擎，产出 66 
   - **剔除幂等（SSM 30-30）**：`prune_invalid_models` **在已有剔除清单上累加**，
     不重建列表；`apply_cross_section_irr_check` 返回本次新增命中数；
   - **`detect_model_invalid` 的关键词匹配**（`DCF_RULE_KEYWORDS` / `IRR_RULE_KEYWORDS`）
-    **对 UZI 规则文案的耦合**：文案改名即漏检。
+    **对 UZI 规则文案的耦合**：文案改名即漏检；
+  - **U 标记口径（`judge_uzi_pass`）三条件全满足才打 `U`**：
+    ① `consensus_valid is True`（建模未失效，共识可信）；
+    ② `panel_consensus >= UZI_MARK_MIN_CONSENSUS`（共识分下限，模块顶部常量区）；
+    ③ `strongly_buy + buy > avoid`（买入票严格多于回避票）。
+    **口径只用 UZI 原生字段**（`consensus_valid` / `panel_consensus` / `vote_distribution`），
+    不引入任何与 UZI 无关的自造指标；阈值变更**只改常量**，不改判定逻辑。
+  - **方向复核口径（`judge_uzi_direction`，产出 `uzi_dir_mark = 'D'`）**：
+    条件 ①② 同上（`UZI_DIR_MIN_CONSENSUS` 独立常量），
+    ③ 改为 `signal_distribution.bullish > bearish`（**多头方向人数严格多于空头方向人数**）。
+    与 U 标记的差别只在第③条：**U 比动作档位（buy vs avoid），D 比方向票（bullish vs bearish）**。
+    `vote_distribution` 的 `avoid` 只是「明确回避」，方向看空但动作「观望」的人不计入 avoid，
+    因此两套口径结论会分叉（例：东鹏饮料 U 通过 / D 不通过）。
+    **`D` 仅并列展示，禁止并入 `uzi_mark`**（会改变 U 的语义）；两者各用各的常量，互不覆盖。
 
 【05 限制与已知缺陷】
   - **`ROOT = Path(r'd:\Python\StockX')` + 两处 `sys.path.insert`**：路径硬编码，
@@ -94,8 +117,8 @@ r"""_uzi_local_eval.py — 用本地 DuckDB 数据复跑 UZI 引擎，产出 66 
   - **必修**：`ROOT` 改 `Path(__file__).resolve().parent`（PRM 20-10）。
   - **必修**：`sys.path.insert` / `sys.stdout.reconfigure` 移入 `main()` 或
     `if __name__ == '__main__':` 内，消除导入期副作用。
-  - **必修**：`CODES` 改为从 `data/` 下榜单产物读取，与
-    `deep_analyze_top10_v2.py` **共用同一份清单**（消除两批票的混淆）。
+  - **已完成**：`CODES` 改为从 `recommend_pool` 当日代码读取（`--date` 可覆盖），
+    与榜单同源，不再硬编码某一期快照。
   - **必修**：`ticker` 后缀判断显式覆盖北交所（`4/8` → `.BJ`）。
   - **必修**：`IRR_CROSS_SECTION_SD_MAX` 提为模块顶部常量区（PRM 20-40）。
   - **建议**：财务科目名改为「同义词表 + 首选科目」的解析策略，
@@ -107,11 +130,12 @@ r"""_uzi_local_eval.py — 用本地 DuckDB 数据复跑 UZI 引擎，产出 66 
 """
 from __future__ import annotations
 
+import argparse
 import json
 import statistics
 import sys
 import traceback
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 ROOT = Path(r'd:\Python\StockX')
@@ -122,11 +146,17 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(SCRIPTS))
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
-from stockx.db import get_connection
+from stockx.db import TABLE_RECOMMEND_POOL, get_connection
 
-CODES = ['002292', '600558', '002812', '600028', '002376',
-         '002432', '000100', '600150', '603667', '300390']
-TD = date(2026, 11, 3)
+CODES: list[str] = []
+TD_DEFAULT = date(2026, 11, 3)
+TD = TD_DEFAULT
+META_FILE = OUT / 'uzi_eval_meta.json'
+LATEST_FILE = OUT / 'uzi_eval.json'
+LIMIT_DEFAULT = 0
+
+UZI_MARK_MIN_CONSENSUS = 40.0
+UZI_DIR_MIN_CONSENSUS = 40.0
 
 YI = 1e8
 
@@ -676,6 +706,53 @@ def evaluate(code: str, db) -> dict:
             'models': models, 'model_flags': flags}
 
 
+def judge_uzi_pass(panel: dict) -> dict:
+    cons = panel.get('panel_consensus')
+    valid = panel.get('consensus_valid') is True
+    votes = panel.get('vote_distribution') or {}
+    buy = (votes.get('strongly_buy') or 0) + (votes.get('buy') or 0)
+    avoid = votes.get('avoid') or 0
+    checks = [
+        {'name': '共识有效', 'pass': valid,
+         'detail': f'consensus_valid={valid}'},
+        {'name': f'共识分 ≥ {UZI_MARK_MIN_CONSENSUS}',
+         'pass': cons is not None and cons >= UZI_MARK_MIN_CONSENSUS,
+         'detail': f'{cons}'},
+        {'name': '买入票 > 回避票', 'pass': buy > avoid,
+         'detail': f'{buy} vs {avoid}'},
+    ]
+    ok = all(c['pass'] for c in checks)
+    return {'pass': ok, 'mark': 'U' if ok else '', 'checks': checks}
+
+
+def judge_uzi_direction(panel: dict) -> dict:
+    """方向复核（独立于 U 标记的**方向口径**，仅用于并列展示，不参与 U 判定）。
+
+    与 `judge_uzi_pass` 的差别只在第三条件：这里比的是**方向票**
+    （`signal_distribution.bullish` vs `bearish`），而非动作档位
+    （`vote_distribution` 的 buy vs avoid）。
+    两者会给出不同结论（例：某票买入档位多于回避档位，但空头方向人数更多），
+    这是刻意的：`U` 回答「评委集体愿不愿意动手买」，方向复核回答「评委集体方向看不看多」。
+    **禁止把本函数结果并入 `uzi_mark`**（会改变 U 语义）。
+    """
+    cons = panel.get('panel_consensus')
+    valid = panel.get('consensus_valid') is True
+    sig = panel.get('signal_distribution') or {}
+    bull = sig.get('bullish') or 0
+    bear = sig.get('bearish') or 0
+    checks = [
+        {'name': '共识有效', 'pass': valid,
+         'detail': f'consensus_valid={valid}'},
+        {'name': f'共识分 ≥ {UZI_DIR_MIN_CONSENSUS}',
+         'pass': cons is not None and cons >= UZI_DIR_MIN_CONSENSUS,
+         'detail': f'{cons}'},
+        {'name': '多头方向 > 空头方向', 'pass': bull > bear,
+         'detail': f'{bull} vs {bear}'},
+    ]
+    ok = all(c['pass'] for c in checks)
+    return {'pass': ok, 'mark': 'D' if ok else '', 'checks': checks}
+
+
 def summarize(code: str, res: dict) -> dict:
     basic = res['raw']['dimensions']['0_basic']['data']
     fin = res['raw']['dimensions']['1_financials']['data']
@@ -712,6 +789,9 @@ def summarize(code: str, res: dict) -> dict:
     dim_rows = {k: {'score': v.get('score'), 'weight': v.get('weight'),
                     'label': v.get('label')}
                 for k, v in (dims.get('dimensions') or {}).items()}
+
+    uzi_pass = judge_uzi_pass(panel)
+    uzi_dir = judge_uzi_direction(panel)
 
     return {
         'code': code,
@@ -763,6 +843,12 @@ def summarize(code: str, res: dict) -> dict:
         'model_invalid_flags': res.get('model_flags'),
         'excluded_investors': panel.get('excluded_investors') or [],
         'consensus_before_prune': panel.get('consensus_before_prune'),
+        'uzi_mark': uzi_pass['mark'],
+        'uzi_pass': uzi_pass['pass'],
+        'uzi_pass_checks': uzi_pass['checks'],
+        'uzi_dir_mark': uzi_dir['mark'],
+        'uzi_dir_pass': uzi_dir['pass'],
+        'uzi_dir_checks': uzi_dir['checks'],
     }
 
 
@@ -801,9 +887,61 @@ def apply_cross_section_irr_check(evaluated: dict) -> int:
     return hit
 
 
-def main() -> int:
+def latest_rec_date(db) -> date | None:
+    row = db.execute(f"select max(rec_date) from {TABLE_RECOMMEND_POOL}").fetchone()
+    return row[0] if row else None
+
+
+def rec_codes(db, rec_date: date) -> list[str]:
+    rows = db.execute(
+        f"select distinct symbol from {TABLE_RECOMMEND_POOL} where rec_date = ? order by symbol",
+        (rec_date,),
+    ).fetchall()
+    return [str(r[0]) for r in rows]
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(
+        description='用本地 DuckDB 数据复跑 UZI 66 人评委打分（标的缺省取 recommend_pool 当日清单）')
+    p.add_argument('--date', help='推荐日 YYYY-MM-DD，缺省取 recommend_pool 最新 rec_date')
+    p.add_argument('--codes', help='逗号分隔的代码清单，缺省从 recommend_pool 该日去重取')
+    p.add_argument('--limit', type=int, default=LIMIT_DEFAULT,
+                   help=f'只评估前 N 只（按代码升序），缺省 {LIMIT_DEFAULT} = 全部')
+    return p.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    global TD
+    args = parse_args(argv)
     OUT.mkdir(parents=True, exist_ok=True)
     db = get_connection(read_only=True)
+
+    if args.date:
+        rec_date = date.fromisoformat(args.date)
+    else:
+        rec_date = latest_rec_date(db)
+        if rec_date is None:
+            print('❌ recommend_pool 为空，无法确定推荐日；请先运行 '
+                  '`python -m stockx.recommend_pool --apply` 或用 --date 指定', flush=True)
+            db.close()
+            return 0
+
+    if args.codes:
+        codes = [c.strip() for c in args.codes.split(',') if c.strip()]
+    else:
+        codes = rec_codes(db, rec_date)
+    if args.limit > 0:
+        codes = codes[:args.limit]
+
+    if not codes:
+        print(f'❌ {rec_date} 的 {TABLE_RECOMMEND_POOL} 无标的，未评估', flush=True)
+        db.close()
+        return 0
+
+    TD = rec_date
+    CODES[:] = codes
+    print(f'基准日 {TD} · 标的 {len(codes)} 只：{", ".join(codes)}', flush=True)
+
     evaluated = {}
     results = {}
     for code in CODES:
@@ -825,11 +963,37 @@ def main() -> int:
         results[code] = s
         print(f'   ✅ {s["name"]} 基本面 {s["uzi_fundamental_score"]} · 共识 {s["uzi_consensus"]} · '
               f'{s["uzi_verdict"]} · invalid={s["model_invalid"]} · '
-              f'剔除评委 {len(s["excluded_investors"])} · 票型 {s["signal_distribution"]}', flush=True)
+              f'剔除评委 {len(s["excluded_investors"])} · 票型 {s["signal_distribution"]} · '
+              f'标记 {s["uzi_mark"] or "-"} · 方向 {s["uzi_dir_mark"] or "-"}', flush=True)
 
-    (OUT / 'uzi_eval.json').write_text(
-        json.dumps(results, ensure_ascii=False, indent=2, default=str), encoding='utf-8')
-    print(f'\n写入 {OUT / "uzi_eval.json"}')
+    payload = json.dumps(results, ensure_ascii=False, indent=2, default=str)
+    dated = OUT / f'uzi_eval_{rec_date}.json'
+    dated.write_text(payload, encoding='utf-8')
+    LATEST_FILE.write_text(payload, encoding='utf-8')
+    meta = {
+        'rec_date': str(rec_date),
+        'codes': list(CODES),
+        'n': len(CODES),
+        'evaluated': len(evaluated),
+        'failed': len(results) - len(evaluated),
+        'marked': len([c for c, s in results.items() if s.get('uzi_mark')]),
+        'marked_codes': [c for c, s in results.items() if s.get('uzi_mark')],
+        'mark_rule': {
+            'min_consensus': UZI_MARK_MIN_CONSENSUS,
+            'require_valid': True,
+            'require_buy_over_avoid': True,
+        },
+        'dir_marked': len([c for c, s in results.items() if s.get('uzi_dir_mark')]),
+        'dir_marked_codes': [c for c, s in results.items() if s.get('uzi_dir_mark')],
+        'dir_rule': {
+            'min_consensus': UZI_DIR_MIN_CONSENSUS,
+            'require_valid': True,
+            'require_bull_over_bear': True,
+        },
+        'generated_at': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+    }
+    META_FILE.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding='utf-8')
+    print(f'\n写入 {dated}\n写入 {LATEST_FILE}\n写入 {META_FILE}', flush=True)
     return 0
 
 
