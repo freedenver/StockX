@@ -59,6 +59,7 @@ Microsoft/
 _*.txt
 _*.json
 script.py
+.archify/
 
 # ─── 系统文件 ─────────────────────────────────────────────
 .DS_Store

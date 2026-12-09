@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "workflow",
+  "quality": "showcase",
+  "specification": {
+    "path": "D:\\Python\\StockX\\.archify\\wf-socket-init-20261201-224009\\candidate.json",
+    "sha256": "2373d6175025131240563afe3ec5d0f20af597f11253770102331591e8dc5f74",
+    "bytes": 4780
+  },
+  "artifact": {
+    "path": "D:\\Python\\StockX\\docs\\diagrams\\socket-init.html",
+    "sha256": "0e27536aa8507b2aa1f6e7852f31f002bdee068d5706cf875fad75039c75b26a",
+    "bytes": 942577
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "D:\\Python\\StockX\\docs\\diagrams\\socket-init.finalize.json",
+    "summaryReceipt": "D:\\Python\\StockX\\docs\\diagrams\\socket-init.finalize-summary.json",
+    "browserCheckReceipt": "D:\\Python\\StockX\\docs\\diagrams\\socket-init.browser-check.json"
+  },
+  "visualReview": "not-requested",
+  "durationMs": 4383,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  }
+}

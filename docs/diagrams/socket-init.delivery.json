@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "ce8c1c77-a19d-4266-9731-91e20a875f6a",
+  "status": "current",
+  "command": "deliver",
+  "type": "workflow",
+  "input": "D:\\Python\\StockX\\.archify\\wf-socket-init-20261201-224009\\candidate.json",
+  "output": "D:\\Python\\StockX\\docs\\diagrams\\socket-init.html",
+  "specification": {
+    "sha256": "2373d6175025131240563afe3ec5d0f20af597f11253770102331591e8dc5f74",
+    "bytes": 4780
+  },
+  "artifact": {
+    "sha256": "0e27536aa8507b2aa1f6e7852f31f002bdee068d5706cf875fad75039c75b26a",
+    "bytes": 942577
+  }
+}

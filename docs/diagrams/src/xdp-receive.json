@@ -1,0 +1,133 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "XDP 在接收路径中的位置",
+    "subtitle": "数据包进入协议栈之前，最早的一段 eBPF 处理点",
+    "locale": "zh-CN",
+    "visual_preset": "classic",
+    "quality_profile": "showcase",
+    "output": "docs/diagrams/xdp-receive.html",
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "external": { "label": "硬件 / 驱动" },
+        "security": { "label": "eBPF 数据面" },
+        "backend": { "label": "① 内核通用层" },
+        "database": { "label": "③ 协议层 TCP" }
+      }
+    }
+  },
+  "lanes": [
+    { "id": "flow", "label": "一次收包：网卡到应用" }
+  ],
+  "nodes": [
+    {
+      "id": "dma",
+      "lane": "flow",
+      "col": 0,
+      "type": "external",
+      "icon": "start",
+      "label": "网卡驱动 DMA 收包",
+      "sublabel": "硬件写入环形缓冲区",
+      "tag": "链路层入口"
+    },
+    {
+      "id": "xdp",
+      "lane": "flow",
+      "col": 0,
+      "type": "security",
+      "icon": "decision",
+      "label": "XDP 程序（eBPF）",
+      "sublabel": "PASS / DROP / TX / REDIRECT",
+      "tag": "最早的数据面处理点"
+    },
+    {
+      "id": "napi",
+      "lane": "flow",
+      "col": 0,
+      "type": "backend",
+      "label": "napi_schedule()",
+      "sublabel": "net/core/dev.c",
+      "tag": "① 软中断收包"
+    },
+    {
+      "id": "receive_skb",
+      "lane": "flow",
+      "col": 0,
+      "type": "backend",
+      "label": "netif_receive_skb()",
+      "sublabel": "net/core/dev.c",
+      "tag": "① 内核通用层"
+    },
+    {
+      "id": "ip_rcv",
+      "lane": "flow",
+      "col": 0,
+      "type": "backend",
+      "label": "ip_rcv()",
+      "sublabel": "net/ipv4/ip_rcv.c",
+      "tag": "网络层"
+    },
+    {
+      "id": "deliver",
+      "lane": "flow",
+      "col": 0,
+      "type": "backend",
+      "label": "ip_local_deliver()",
+      "sublabel": "net/ipv4/ip_input.c",
+      "tag": "网络层"
+    },
+    {
+      "id": "tcp_v4_do_rcv",
+      "lane": "flow",
+      "col": 0,
+      "type": "database",
+      "label": "tcp_v4_do_rcv()",
+      "sublabel": "net/ipv4/tcp_ipv4.c",
+      "tag": "③ 协议层"
+    },
+    {
+      "id": "tcp_recvmsg",
+      "lane": "flow",
+      "col": 0,
+      "type": "database",
+      "icon": "success",
+      "label": "tcp_recvmsg()",
+      "sublabel": "net/ipv4/tcp.c",
+      "tag": "交回用户态"
+    }
+  ],
+  "edges": [
+    { "from": "dma", "to": "xdp" },
+    { "from": "xdp", "to": "napi", "label": "XDP_PASS 才继续" },
+    { "from": "napi", "to": "receive_skb" },
+    { "from": "receive_skb", "to": "ip_rcv" },
+    { "from": "ip_rcv", "to": "deliver" },
+    { "from": "deliver", "to": "tcp_v4_do_rcv" },
+    { "from": "tcp_v4_do_rcv", "to": "tcp_recvmsg" }
+  ],
+  "mainPath": [
+    "dma", "xdp", "napi", "receive_skb", "ip_rcv", "deliver", "tcp_v4_do_rcv", "tcp_recvmsg"
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "XDP 在这里做什么",
+      "items": [
+        "位置：收到包之后、netif_receive_skb() 之前，还没有 sk_buff",
+        "XDP_DROP：包在进协议栈之前就被丢弃，内核协议栈根本看不到",
+        "XDP_TX / REDIRECT：直接回发或转到另一块网卡，绕开整个协议栈"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "与后面几层的关系",
+      "items": [
+        "XDP 处理的是原始 DMA 缓冲，改 MAC/IP 头后，后续 ip_rcv() 看到的是改后的包",
+        "过了 netif_receive_skb() 才有 sk_buff，三层派发从 ip_rcv() 才开始",
+        "XDP 不经过 sock->ops / sk->sk_prot 那两张表，它是最早的一段数据面"
+      ]
+    }
+  ]
+}

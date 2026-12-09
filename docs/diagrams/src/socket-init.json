@@ -1,0 +1,157 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "socket() 初始化：两张表如何装配三层",
+    "subtitle": "net_families[] 选协议族，inetsw[] 选协议，最后写进两个指针",
+    "locale": "zh-CN",
+    "visual_preset": "classic",
+    "quality_profile": "showcase",
+    "output": "docs/diagrams/socket-init.html",
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "frontend": { "label": "用户态" },
+        "backend": { "label": "① 系统调用 / 通用层" },
+        "cloud": { "label": "② 协议族层 AF_INET" },
+        "database": { "label": "③ 协议层 TCP" },
+        "security": { "label": "查表跳转" }
+      }
+    }
+  },
+  "lanes": [
+    { "id": "flow", "label": "一次 socket() 调用" }
+  ],
+  "nodes": [
+    {
+      "id": "call",
+      "lane": "flow",
+      "col": 0,
+      "type": "frontend",
+      "icon": "start",
+      "label": "socket(AF_INET, SOCK_STREAM, 0)",
+      "sublabel": "第三个参数 0 = IPPROTO_IP，取默认协议",
+      "tag": "用户态",
+      "width": 248
+    },
+    {
+      "id": "sys_socket",
+      "lane": "flow",
+      "col": 0,
+      "type": "backend",
+      "label": "__sys_socket()",
+      "sublabel": "net/socket.c",
+      "tag": "① 系统调用层"
+    },
+    {
+      "id": "sock_create",
+      "lane": "flow",
+      "col": 0,
+      "type": "backend",
+      "label": "__sock_create()",
+      "sublabel": "net/socket.c:1633",
+      "tag": "① 系统调用层"
+    },
+    {
+      "id": "bp1",
+      "lane": "flow",
+      "col": 0,
+      "type": "security",
+      "icon": "decision",
+      "label": "查表 ① net_families[AF_INET]",
+      "sublabel": "pf->create(net, sock, protocol, kern)",
+      "tag": "第一次跳转"
+    },
+    {
+      "id": "inet_create",
+      "lane": "flow",
+      "col": 0,
+      "type": "cloud",
+      "label": "inet_create()",
+      "sublabel": "net/ipv4/af_inet.c:1155",
+      "tag": "② 协议族层"
+    },
+    {
+      "id": "bp2",
+      "lane": "flow",
+      "col": 0,
+      "type": "security",
+      "icon": "decision",
+      "label": "查表 ② inetsw[sock->type]",
+      "sublabel": "lookup_protocol() 沿链表匹配 protocol",
+      "tag": "第二次跳转"
+    },
+    {
+      "id": "tables",
+      "lane": "flow",
+      "col": 0,
+      "type": "database",
+      "label": "inet_stream_ops + tcp_prot",
+      "sublabel": "net/ipv4/af_inet.c:1164",
+      "tag": "两张表的落点"
+    },
+    {
+      "id": "sk_alloc",
+      "lane": "flow",
+      "col": 0,
+      "type": "backend",
+      "label": "sk_alloc() 写 sk->sk_prot",
+      "sublabel": "net/core/sock.c:2315",
+      "tag": "③ 协议指针落位"
+    },
+    {
+      "id": "init_data",
+      "lane": "flow",
+      "col": 0,
+      "type": "backend",
+      "label": "sock_init_data()",
+      "sublabel": "struct socket 与 struct sock 互指",
+      "tag": "装配完成"
+    },
+    {
+      "id": "backlog",
+      "lane": "flow",
+      "col": 0,
+      "type": "database",
+      "icon": "success",
+      "label": "sk->sk_prot->backlog_rcv",
+      "sublabel": "= tcp_v4_do_rcv，软中断兜底回调",
+      "tag": "③ 协议层 TCP"
+    }
+  ],
+  "edges": [
+    { "from": "call", "to": "sys_socket" },
+    { "from": "sys_socket", "to": "sock_create" },
+    { "from": "sock_create", "to": "bp1", "label": "net_families[family]" },
+    { "from": "bp1", "to": "inet_create", "variant": "security" },
+    { "from": "inet_create", "to": "bp2", "label": "按 sock->type 查表" },
+    { "from": "bp2", "to": "tables", "variant": "security" },
+    { "from": "tables", "to": "sk_alloc", "label": "answer_prot 传参" },
+    { "from": "sk_alloc", "to": "init_data" },
+    { "from": "init_data", "to": "backlog" }
+  ],
+  "mainPath": [
+    "call", "sys_socket", "sock_create", "bp1", "inet_create", "bp2", "tables", "sk_alloc", "init_data", "backlog"
+  ],
+  "cards": [
+    {
+      "dot": "violet",
+      "title": "两张表的分工",
+      "items": [
+        "net_families[]：下标是协议族号，AF_INET=2、AF_UNIX=1、AF_PACKET=17",
+        "inetsw[]：按 SOCK_STREAM / SOCK_DGRAM / SOCK_RAW 分链表，再按 protocol 精确匹配",
+        "同一个 socket()，tcpdump 取下标 17，TCP 程序取下标 2，第一步就分家"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "四种 socket 的落点",
+      "items": [
+        "SOCK_STREAM, 0 → inet_stream_ops + tcp_prot",
+        "SOCK_DGRAM, 0 → inet_dgram_ops + udp_prot",
+        "SOCK_DGRAM, IPPROTO_ICMP → inet_sockraw_ops + ping_prot",
+        "SOCK_RAW, IPPROTO_ICMP → inet_sockraw_ops + raw_prot"
+      ]
+    }
+  ]
+}

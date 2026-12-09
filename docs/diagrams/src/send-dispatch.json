@@ -1,0 +1,135 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "send() 运行时派发：两次函数指针跳转",
+    "subtitle": "同一个 send() 入口，TCP 落到 tcp_sendmsg，UDP 落到 udp_sendmsg",
+    "locale": "zh-CN",
+    "visual_preset": "classic",
+    "quality_profile": "showcase",
+    "output": "docs/diagrams/send-dispatch.html",
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "frontend": { "label": "用户态" },
+        "backend": { "label": "① 系统调用 / 通用层" },
+        "cloud": { "label": "② 协议族层 AF_INET" },
+        "database": { "label": "③ 协议层 TCP" },
+        "security": { "label": "断点：函数指针跳转" }
+      }
+    }
+  },
+  "lanes": [
+    { "id": "flow", "label": "一次 send() 调用" }
+  ],
+  "nodes": [
+    {
+      "id": "call",
+      "lane": "flow",
+      "col": 0,
+      "type": "frontend",
+      "icon": "start",
+      "label": "send(fd, buf, len, 0)",
+      "sublabel": "应用程序发起一次发送",
+      "tag": "用户态"
+    },
+    {
+      "id": "sys_sendto",
+      "lane": "flow",
+      "col": 0,
+      "type": "backend",
+      "label": "__sys_sendto()",
+      "sublabel": "net/socket.c:2219",
+      "tag": "① 系统调用层"
+    },
+    {
+      "id": "sock_sendmsg",
+      "lane": "flow",
+      "col": 0,
+      "type": "backend",
+      "label": "__sock_sendmsg()",
+      "sublabel": "net/socket.c:785",
+      "tag": "① 系统调用层"
+    },
+    {
+      "id": "nosec",
+      "lane": "flow",
+      "col": 0,
+      "type": "backend",
+      "label": "sock_sendmsg_nosec()",
+      "sublabel": "net/socket.c:775",
+      "tag": "① 系统调用层"
+    },
+    {
+      "id": "bp1",
+      "lane": "flow",
+      "col": 0,
+      "type": "security",
+      "icon": "decision",
+      "label": "断点 ①  sock->ops->sendmsg",
+      "sublabel": "结构体成员是函数指针，不是调用",
+      "tag": "grep 找不到调用点"
+    },
+    {
+      "id": "inet_sendmsg",
+      "lane": "flow",
+      "col": 0,
+      "type": "cloud",
+      "label": "inet_sendmsg()",
+      "sublabel": "net/ipv4/af_inet.c:857",
+      "tag": "② 协议族层"
+    },
+    {
+      "id": "bp2",
+      "lane": "flow",
+      "col": 0,
+      "type": "security",
+      "icon": "decision",
+      "label": "断点 ②  sk->sk_prot->sendmsg",
+      "sublabel": "prot = READ_ONCE(sk->sk_prot)",
+      "tag": "运行时才确定指向谁"
+    },
+    {
+      "id": "tcp_sendmsg",
+      "lane": "flow",
+      "col": 0,
+      "type": "database",
+      "icon": "success",
+      "label": "tcp_sendmsg()",
+      "sublabel": "net/ipv4/tcp.c:1447",
+      "tag": "③ 协议层 TCP"
+    }
+  ],
+  "edges": [
+    { "from": "call", "to": "sys_sendto" },
+    { "from": "sys_sendto", "to": "sock_sendmsg" },
+    { "from": "sock_sendmsg", "to": "nosec" },
+    { "from": "nosec", "to": "bp1", "label": "调用 sock->ops->sendmsg" },
+    { "from": "bp1", "to": "inet_sendmsg", "variant": "security" },
+    { "from": "inet_sendmsg", "to": "bp2" },
+    { "from": "bp2", "to": "tcp_sendmsg", "label": "TCP socket", "variant": "security" }
+  ],
+  "mainPath": [
+    "call", "sys_sendto", "sock_sendmsg", "nosec", "bp1", "inet_sendmsg", "bp2", "tcp_sendmsg"
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "为什么 grep 追不到调用链",
+      "items": [
+        "两个断点都是结构体里的函数指针：赋值不等于调用",
+        "INDIRECT_CALL_2(prot->sendmsg, tcp_sendmsg, udp_sendmsg) 只是一次跳转的优化展开",
+        "同一个入口：TCP socket 落到 tcp_sendmsg，UDP socket 落到 udp_sendmsg"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "决定这一切的两张表",
+      "items": [
+        "net_families[AF_INET] 查出 inet_create()，决定属于哪个协议族",
+        "inetsw[SOCK_STREAM] 查出 inet_stream_ops 与 tcp_prot，决定是哪个协议",
+        "两张表在 socket() 那一刻装配完成，之后每次 send() 只是一次间接跳转"
+      ]
+    }
+  ]
+}

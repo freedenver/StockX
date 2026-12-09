@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "800041d3-c474-4d7d-9ba2-53f41abe128d",
+  "status": "current",
+  "command": "deliver",
+  "type": "workflow",
+  "input": "D:\\Python\\StockX\\.archify\\wf-send-dispatch-20261201-224009\\candidate.json",
+  "output": "D:\\Python\\StockX\\docs\\diagrams\\send-dispatch.html",
+  "specification": {
+    "sha256": "cb817f4fa06d342e47afbf5ca486d3d7e32a666bd9c377c2628c0aa7895d2c27",
+    "bytes": 4147
+  },
+  "artifact": {
+    "sha256": "3a70de89789c9cc471e1e917c8a717a99ec0463e75fedd5db2722fbb6134e87e",
+    "bytes": 938450
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "59dfe842-899d-4c51-9836-4fdd080bd004",
+  "status": "current",
+  "command": "deliver",
+  "type": "workflow",
+  "input": "D:\\Python\\StockX\\.archify\\wf-xdp-20261201-224009\\candidate.json",
+  "output": "D:\\Python\\StockX\\docs\\diagrams\\xdp-receive.html",
+  "specification": {
+    "sha256": "c353904bf52b01ed8b2cf5055b37113392ce526a286cca2723e7ce2eac89c6e0",
+    "bytes": 3843
+  },
+  "artifact": {
+    "sha256": "a2108ab8708e39b3c5c2c9686c17628d8ddd8e29a2dc11945822689857d9891a",
+    "bytes": 937327
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "workflow",
+  "quality": "showcase",
+  "specification": {
+    "path": "D:\\Python\\StockX\\.archify\\wf-xdp-20261201-224009\\candidate.json",
+    "sha256": "c353904bf52b01ed8b2cf5055b37113392ce526a286cca2723e7ce2eac89c6e0",
+    "bytes": 3843
+  },
+  "artifact": {
+    "path": "D:\\Python\\StockX\\docs\\diagrams\\xdp-receive.html",
+    "sha256": "a2108ab8708e39b3c5c2c9686c17628d8ddd8e29a2dc11945822689857d9891a",
+    "bytes": 937327
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "D:\\Python\\StockX\\docs\\diagrams\\xdp-receive.finalize.json",
+    "summaryReceipt": "D:\\Python\\StockX\\docs\\diagrams\\xdp-receive.finalize-summary.json",
+    "browserCheckReceipt": "D:\\Python\\StockX\\docs\\diagrams\\xdp-receive.browser-check.json"
+  },
+  "visualReview": "not-requested",
+  "durationMs": 4191,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  }
+}
