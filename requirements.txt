@@ -5,3 +5,5 @@ pandas>=2.0.0
 requests>=2.31.0
 pytdx>=1.72
 openai>=1.0.0
+crawl4ai>=0.9.6
+firecrawl-py>=4.60.0
