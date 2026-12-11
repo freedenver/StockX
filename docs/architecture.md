@@ -130,7 +130,7 @@ stockx/
 ## 6. 测试覆盖
 
 ```bash
-python -m pytest tests/ -q        # 527 项
+python -m pytest tests/ -q        # 545 项
 ```
 
 | 文件 | 项数 | 覆盖 |
@@ -151,6 +151,7 @@ python -m pytest tests/ -q        # 527 项
 | `test_three_logic_screen.py` | 14 | 三逻辑选股器：入场区间三态（贴近技术锚给现价区间 / 远离锚改等回踩）、止损与目标不变式（`stop < entry_low < entry_high < target`、rr 与价差一致、止损距入场不小于最小间隙）、筛选边界（合成标的满足全部条件即命中、任一硬条件越界即淘汰）、**大盘闸门关闭时 C 逻辑必须返回空**（空仓也是仓位）、真实库冒烟 |
 | `test_units.py` | 16 | 单位口径常量与换算：`CASH_DIV_PER_SHARES == 10`、`YI == 1e8`、10 派 45 元 → 每股 4.5 元、**反 10 倍高估保护**（漏除 10 时结果必被断言拦下）、`None` 透传不填 0、零 / 负股价返回 `None` 防除零、亿元↔元往返一致与 8 个数量级校验 |
 | `test_recommend_pool.py` | 12 | 推荐股票池（v5.5.14）：表结构登记（必在 `AUX_SCHEMAS`、主键 `(symbol, rec_date, logic_code)`、用户要求的 18 个业务字段齐全、`POOL_COLUMNS` 与 schema 列序一致）、写入行为（建表幂等、空输入返回 0、同键重跑只留 1 行且价格被覆盖、同标的同日两逻辑并存）、查询口径（`query_by_date` 缺省取最新日、`query_by_symbol` 日期倒序）、真实库冒烟（价格不变式 `stop_loss < entry_low <= entry_high < target1/target2`、`pe_pct` 落在 0~100、总股本为正、代码 6 位、按股票可查到历史推荐） |
+| `test_result_store.py` | 18 | 结果落库（v5.8.1）：两张表登记（必在 `AUX_SCHEMAS`、主键 `(symbol, rec_date)` / `(symbol, rank_date)`、列定义与 `schemas` 一致）、翻译层（UZI JSON → 行跳过 `error` 项、空值/NaN 转 0、嵌套明细序列化为 JSON 文本、CSV 代码补齐 6 位）、写入幂等（建表幂等、空输入返回 0、同主键重跑只留 1 行且字段被覆盖）、查询口径（缺省取表内最新日期、按日期查）、真实库冒烟（2026-12-10 两表行数与代码 6 位、`uzi_mark` 空值存空串） |
 | `test_dashboard_ths_link.py` | 23 | 同花顺外链映射（v5.5.14 修订）：沪市 → `marketId=17`（含科创板 688981）、深市 → `33`、北交所（`market='BJ'` 或代码前缀 `4/8/92`）→ `stockpage.10jqka.com.cn/{code}/` 且**输出中不得出现 `marketId`**、`market` 缺失/未知（`NULL` / `''` / `'XX'`）时以代码 `6` 开头判沪市兜底、**BJ 前缀优先于错标的 `market` 字段**、`stock_detail()` 返回体的 `ths_url` 必须与 `ths_url()` 同源、前端源码断言（必须消费 `d.ths_url`、必须有 `window.open` 被拦截时的提示、**不得再出现 `marketId=`**） |
 | `test_build_financials_wide.py` | 15 | `financials` 宽表 TTM / 同比口径：`WIDE_COLUMNS` 与 `schemas.TABLE_FINANCIALS` 三处列定义对齐、新列必须尾置、**源码层断言「TTM 块内不许出现 `COALESCE(..., ytd)` 回退」**、TTM 公式手算对照（年报=累计 / Q3=年报+累计−同期 / 缺项=NULL）、累计同比与 TTM 同比必须数值分离、真实库 `flow_basis` 取值域与 NULL 清零、2025Q1/H1 缺口期必须绝大多数为 YTD、**全市场营收同比中位数必须落在 −10%~+15%** |
 | `test_sync_pipeline_guards.py` | 62 | 同步链路守卫（v5.5.11 六项修复 + v5.5.12 原子写 + **v5.5.13 断点续传**的回归门禁）：`STEPS` 必含五个新取数源（含 `repair_bars_gap.py`）且**必不含三个已淘汰脚本**、步骤名不重复、`DATE_STEPS`/`KLINE_STEPS`/`RANGE_STEPS`/`DB_DIRECT_STEPS` 必须是 `STEPS` 子集、`--kline-only` 含缺口补齐、**「K线成交额换手补齐」必须排在 CSV→DB 之前**、**「估值补列」必须排在 CSV→DB 之后**、`repair_bars_gap` 必须进 `DB_DIRECT_STEPS`、`resolve_target_date` 三态（显式透传 / 不晚于今天 / 避开周末）、`run_step` 脚本缺失必须 `False` 且输出 FAILED 而非 SKIP、`sync_kline_v2.py` 源码断言（探针 + 闸门函数存在、`exit(2)`、闸门在主循环之前、`ADJUSTFLAG` 常量化）、`sync_kline_tx.py` 源码断言（两类 skip 状态、**不得再出现裸 `("skip", 0,` **、缺口清单与 `--strict`）、`sync_all_eastmoney.py` 源码断言（`margin_trading→margin` 别名、`normalize_done` 被加载路径调用、`save_checkpoint` 原子写、不得直接 `json.dump` 覆写）、`sync_lhb_detail.build_rows` 纯函数（`seq` 按上榜原因分组、**两次调用字节级一致**、`trade_date` 截断、`reason`/`explain` 不得互换、落库列与 `TABLE_LHB_DETAIL` 完全一致）、**`sync_kline_tx` 原子写**（源码不得对 `csv_path` 用 `"a"` 直写、必须含 `.tmp`/`os.replace`/`fsync`；`ast` 提取函数后 `exec` 做真实行为测试：建文件单 BOM+表头、追加无二次 BOM/表头、**半行自愈**、原文非规范浮点（`8.50`）零漂移、无 `.tmp` 残留、**写失败时原文件逐字节不变**）、**v5.5.13 pending 层**（`TestKlineTxPendingInvariants` 7 项：不得对 `bars_1d` 用 `INSERT OR REPLACE`、必须 `ON CONFLICT DO UPDATE` + `COALESCE`、**提交顺序 CSV<DB<删pending**、pending 只在两侧都成功后删、文件名必带 `YYYYmmdd_HHMMSS`、起点优先 DB 且 CSV 仅兜底、起点必须 `GROUP BY` 批量查；`TestKlineTxPendingBehavior` 8 项：按时间戳排序而非 mtime、忽略他股与坏名、**同日较新文件覆盖较旧**、空目录返回空、坏行/半行丢弃、写读往返+命名规范、清理计数、缺失文件不抛错；`TestKlineTxCommitIntegration` 3 项：**UPSERT 保 `amount`/`turnover_rate` 不被刷 NULL**、一次提交写 CSV+DB 并清空全部 pending、重复提交不产生重复行） |
@@ -264,9 +265,12 @@ python -m pytest tests/ -q        # 527 项
 | `data/_uzi_review/uzi_eval_4stocks_report.md` | 4 只专项标的横向对比报告（含名词解释、闸门判定、数据可信度声明） |
 | `data/_uzi_review/uzi_eval_7stocks_20261114.json` | 7 只标的（605599/603236/601600/000001/600236/600377/603338）UZI lite 档评估的结构化原始结果：综合分 / 十派共识 / 行情财务 / K 线结构 / 建模摘要 / 风险 / 买点 / 数据缺口 / HTML 报告路径 |
 | `data/_uzi_review/uzi_eval_7stocks_20261114_report.md` | 同批 7 只的横向对比报告（总览表 / 十派共识矩阵 / 建模失效检测：LBO 恒为 21.7%、买点为现价×0.85·0.92·0.95 固定折扣、银行 DCF 不适用 / 数据缺口与置信度定级 / 分层结论） |
-| `data/_constraint_selfcheck.log` | `_check_constraints.py` 的完整自检输出（规则边界 + 闸门统计 + 淘汰归因 + 终检），PRM 30-20 要求的落盘证据 |
-| `data/favorites.json` | Dashboard 收藏夹用户数据（v5.8.0）：`{"version":1,"folders":[{"name","created_at","stocks":[{"code","name","note","added_at"}]}]}`；**唯一写入方为 `dashboard.py` 的 `POST /api/favorites`**（临时文件 + `os.replace` 原子替换，进程内 `_FAV_LOCK` 串行化）；`默认收藏` 恒存在、不可改名/删除；属**用户数据**（非可重建产物），删除即丢失全部收藏与注释 |
+| `data/_constraint_selfcheck.log` | `_check_constraints.py` 的完整自检输出（规则边界 + 闸门统计 + 淘汰归因 + 终检），PRM 30-20 要求的落盘证据 |
+
+| `data/favorites.json` | Dashboard 收藏夹用户数据（v5.8.0）：`{"version":1,"folders":[{"name","created_at","stocks":[{"code","name","note","added_at"}]}]}`；**唯一写入方为 `dashboard.py` 的 `POST /api/favorites`**（临时文件 + `os.replace` 原子替换，进程内 `_FAV_LOCK` 串行化）；`默认收藏` 恒存在、不可改名/删除；属**用户数据**（非可重建产物），删除即丢失全部收藏与注释 |
+
 | `data/logs/favorites_selfcheck.txt` | 收藏夹接口专项自检输出（GET 全量状态 + 全部动作正反例 + 落盘文件内容），PRM 30-20 要求的落盘证据 |
+| `data/logs/result_store_selfcheck.txt` | 结果落库专项自检输出（v5.8.1：`uzi_review` / `stock_recommend_v2` / `recommend_pool` 行数与标的数、代码长度违规数、主键重复数、U / D 标记条数、日期跨度、JSON 明细空值数），PRM 30-20 要求的落盘证据 |
 | `data/ipo_list.json` | baostock 上市日期缓存（约 580KB，六列），`find_hist_gap.py` 的输入；由 `fetch_ipo_list.py` 刷新 |
 | `data/dividend_history_sync.log` | `scripts/sync_financial_history.py` 的追加式运行日志（候选池规模、补齐进度、写入行数），PRM 30-20 要求的落盘证据 |
 | `data/_sync_hot_stocks.log` | `scripts/_sync_hot_stocks.py` 的追加式运行日志（每日期抓取条数、题材频次 Top 15、写入 / 跳过计数） |
@@ -301,12 +305,13 @@ python -m pytest tests/ -q        # 527 项
 | `stockx/sequoia_screens.py` | Sequoia-X 七条形态/量价策略判定（六条可实现 + 定增公告 fail-closed）、全市场横截面 RPS120 分位、固定分累加封顶，SSM 25-86～25-89 | M2 策略筛选层 |
 | `stockx/multi_dim_recommend.py` | 多维度并列推荐看板（MDR-1.1）：七条股票维度 + 可转债独立榜 + 跨维度共振提示 + 价位评估行；只编排不判定、禁止加权合并（SSM 25-80～25-85） | M2 策略筛选层·汇总编排 |
 
-### 7.6.1 推荐池与展示出口（v5.5.14）
+### 7.6.1 推荐池与展示出口（v5.5.14 / v5.8.1）
 
 | 路径 | 职责 | 归属 |
 |---|---|---|
 | `stockx/recommend_pool.py` | 推荐股票池的生成 / 落库 / 查询：复用 `three_logic_screen` 的 `build_features` + `screen_a/b/c` + `price_plan_a/b/c`（**不复制任何选股阈值**），按 `(symbol, rec_date, logic_code)` 主键 UPSERT 写 `recommend_pool`；`list_dates` / `query_by_date` / `query_by_symbol` 三个只读查询供下游消费；CLI `--date` / `--days` / `--top` / `--apply`（缺省 dry-run） | 应用层·推荐池 |
-| `dashboard.py` | 推荐池 Web Dashboard 后端：标准库 `http.server` 本地只读服务（零新增依赖），仅经 `stockx.db.connect(read_only=True)` 读库，输出 `/api/dates`、`/api/recommendations`、`/api/uzi`、`/api/stock/<symbol>`、`/api/health`、`/api/favorites`（GET 全量状态 / POST 动作）；个股接口组装基础信息 / 估值财务 / K 线 / 资金流 / 技术位预判 / 推荐历史。**不重算选股判定与价位方案**，只做读库与组装；`/api/uzi` **只读** `data/_uzi_review/uzi_eval.json` 与 `uzi_eval_meta.json`，不在服务端重算评委分数或共识，**U 标记 `uzi_mark` 由评估层判定后原样透传**；同花顺外链由 `ths_url()` 统一生成并随 `/api/stock/<symbol>` 返回（沪 17 / 深 33 / 北交所走个股页，映射唯一真相源在后端）；收藏夹落 `data/favorites.json`（临时文件 + `os.replace` 原子写、`_FAV_LOCK` 串行化、默认收藏夹恒存在不可改名/删除） | 应用层·展示出口 |
+| `stockx/result_store.py` | 结果落库归档闸门（v5.8.1）：把文件形态产物翻译成表并 UPSERT —— `uzi_rows_from_payload`（UZI JSON → `uzi_review`，主键 `symbol + rec_date`，嵌套明细以 JSON 文本入库）、`v2_rows_from_df`（选股 CSV → `stock_recommend_v2`，主键 `symbol + rank_date`，代码补齐 6 位）；`ensure_table` 幂等建表、`write_*` 主键覆盖、`query_uzi` / `query_v2` 缺省取最新日；CLI `--uzi-json` / `--v2-csv` / `--date` / `--apply`（缺省 dry-run）。**只做形状翻译，不重算任何分数或判定** | 应用层·结果归档 |
+| `dashboard.py` | 推荐池 Web Dashboard 后端：标准库 `http.server` 本地只读服务（零新增依赖），仅经 `stockx.db.connect(read_only=True)` 读库，输出 `/api/dates`、`/api/recommendations`、`/api/uzi`、`/api/stock/<symbol>`、`/api/health`、`/api/favorites`（GET 全量状态 / POST 动作）；个股接口组装基础信息 / 估值财务 / K 线 / 资金流 / 技术位预判 / 推荐历史。**不重算选股判定与价位方案**，只做读库与组装；`/api/uzi` **DuckDB 优先**（`_uzi_rows_from_db()` 读 `uzi_review` 并解码 JSON 列重建前端结构），表缺失或该日无数据时**回退** `data/_uzi_review/uzi_eval.json` 与 `uzi_eval_meta.json`；两条路径都不在服务端重算评委分数或共识，**U 标记 `uzi_mark` 由评估层判定后原样透传**；同花顺外链由 `ths_url()` 统一生成并随 `/api/stock/<symbol>` 返回（沪 17 / 深 33 / 北交所走个股页，映射唯一真相源在后端）；收藏夹落 `data/favorites.json`（临时文件 + `os.replace` 原子写、`_FAV_LOCK` 串行化、默认收藏夹恒存在不可改名/删除） | 应用层·展示出口 |
 | `dashboard_web/index.html` | Dashboard 前端单页：推荐池表格（按日期 / 关键词 / 逻辑筛选，含 `UZI共识` 与 `U标记` 列）+ 「UZI 66 人评委复核」表（基本面分 / 共识分 / `U标记` / 裁决 / 多中空分布 / 四派共识 / 建模失效 / 最强多头空头）+ 个股弹层（ECharts K 线含 MA 与支撑压力线、大资金流向柱线、价格预判卡片、推荐历史、UZI 三项指标 + U 标记）。UZI 共识与推荐池 `score` **并列展示、禁止加权合并**；`U标记` **只渲染后端 `uzi_mark`，前端不复算阈值，且按行 `rec_date` 与 `meta.rec_date` 对齐（禁止仅按代码匹配）**；外链按钮直接消费后端 `ths_url`（**前端不再自算 marketId**），`window.open` 被拦截时弹提示。K 线图依赖 ECharts CDN，离线时降级为数值表格。v5.8.0 新增收藏夹面板（`#favModal`）：自定义文件夹（新建 / 重命名 / 删除，默认收藏夹锁定）、按文件夹维护股票与注释（保存 / 移动 / 移除）、主表格 ★ 列与个股弹层「★ 收藏」一键加入或移除；读走 `GET /api/favorites`，写统一走 `POST /api/favorites` | 应用层·展示出口 |
 
 ### 7.6.2 Dashboard 运行方式与参数
@@ -331,17 +336,21 @@ python dashboard.py --host 127.0.0.1 --port 8765   # 显式写法，等价于默
 | `/api/health` | — | — | 健康检查，返回 `{"ok": true}` |
 | `/api/dates` | — | — | 推荐日期列表，含 `rows_n`（条数）/ `stocks_n`（只数） |
 | `/api/recommendations` | `date` / `symbol` / `q` / `limit` | `limit=500` | 三条件可任意组合；`q` 匹配代码 / 名称 / 逻辑关键词 |
-| `/api/uzi` | `date` | — | 只读 `data/_uzi_review/uzi_eval.json`（最新别名）与 `uzi_eval_meta.json`；产物缺失或 `date` ≠ meta `rec_date` 时返回 `available: false` 与 `reason`，**不返回错期数据**；每行透出 `uzi_mark` / `uzi_pass` / `uzi_pass_checks` 与 `uzi_dir_mark` / `uzi_dir_pass` / `uzi_dir_checks`，以及两套原始分布 `signal_distribution`（方向票）/ `vote_distribution`（动作票）（**原样透传产物，服务端不复算阈值、不合并口径**；两套标记并列、禁止合并） |
-| `/api/stock/<symbol>` | `days` / `flow_days` | `250` / `60` | `days`=K 线交易日数（供 MA60 与近端高低点）、`flow_days`=资金流交易日数；`<symbol>` 必须 6 位数字，否则 400 |
-| `/api/favorites` | — | — | 收藏夹全量状态：`folders`（每项含 `name` / `created_at` / `stocks[{code,name,note,added_at}]`）/ `codes`（去重收藏代码）/ `total` / `default_folder`；只读 `data/favorites.json`，文件缺失时返回空结构且默认收藏夹恒存在 |
+| `/api/uzi` | `date` | — | **DuckDB 优先**：读 `uzi_review` 表（`meta.source = "duckdb.uzi_review"`）；表缺失或该日无数据时回退 `data/_uzi_review/uzi_eval.json`（最新别名）与 `uzi_eval_meta.json`（`meta.source = "json"`）；产物缺失或 `date` ≠ meta `rec_date` 时返回 `available: false` 与 `reason`，**不返回错期数据**；每行透出 `uzi_mark` / `uzi_pass` / `uzi_pass_checks` 与 `uzi_dir_mark` / `uzi_dir_pass` / `uzi_dir_checks`，以及两套原始分布 `signal_distribution`（方向票）/ `vote_distribution`（动作票）（**原样透传产物，服务端不复算阈值、不合并口径**；两套标记并列、禁止合并） |
+| `/api/stock/<symbol>` | `days` / `flow_days` | `250` / `60` | `days`=K 线交易日数（供 MA60 与近端高低点）、`flow_days`=资金流交易日数；`<symbol>` 必须 6 位数字，否则 400 |
+
+| `/api/favorites` | — | — | 收藏夹全量状态：`folders`（每项含 `name` / `created_at` / `stocks[{code,name,note,added_at}]`）/ `codes`（去重收藏代码）/ `total` / `default_folder`；只读 `data/favorites.json`，文件缺失时返回空结构且默认收藏夹恒存在 |
+
 | `POST /api/favorites` | body = `{"action": "...", ...}` | — | 收藏夹唯一写入口：`add_folder` / `rename_folder` / `delete_folder` / `add_stock` / `update_note` / `move_stock` / `remove_stock` / `unfavorite`；校验失败返回 400（重名文件夹、非 6 位代码、改名/删除默认收藏夹），成功回传与 GET 同构的全量状态 |
 
 **运行约束**
 
 - 改 `dashboard.py`（含 `_THS_*` 常量）**必须重启进程**才生效；改 `index.html` 只需刷新浏览器（每次请求读盘）；
 - 同一端口只允许一个实例，重复启动需先停旧进程；
-- 无预热，首个 `/api/stock/<symbol>` 请求约 1~3 秒（每请求新建只读连接 + 多表查询），属正常；
-- 收藏夹数据 `data/favorites.json` 为**用户数据**（非可重建产物）：备份/迁移须整文件拷贝，删除即丢失全部收藏与注释；
+- 无预热，首个 `/api/stock/<symbol>` 请求约 1~3 秒（每请求新建只读连接 + 多表查询），属正常；
+
+- 收藏夹数据 `data/favorites.json` 为**用户数据**（非可重建产物）：备份/迁移须整文件拷贝，删除即丢失全部收藏与注释；
+
 - 收藏夹容量上限集中在 `dashboard.py` 顶部常量区（`_FAV_FOLDER_MAX=20` / `_FAV_NOTE_MAX=200` / `_FAV_NAME_MAX=40`），改阈值只改常量；
 - 前端图表依赖 ECharts CDN，离线环境下图表空白但表格与数值仍可用。
 

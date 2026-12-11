@@ -1,6 +1,6 @@
 # StockX v3 Database Schema Documentation
 
-> Generated: 2026-10-26 | Updated: v5.5.14 (2026-11-17) | Database: `data/db/stockx.duckdb` | 24 tables（含应用派生表 `recommend_pool`）
+> Generated: 2026-10-26 | Updated: v5.8.1 (2026-12-11) | Database: `data/db/stockx.duckdb` | 26 tables（含应用派生表 `recommend_pool` / `uzi_review` / `stock_recommend_v2`）
 
 ## Architecture
 
@@ -673,6 +673,107 @@ CREATE TABLE recommend_pool (
 
 ---
 
+### 27. uzi_review — UZI 66 人评委复核结果 [v5.8.1 NEW]
+**Source:** `python _uzi_local_eval.py --date <推荐日> --apply`（`_uzi_local_eval.py` 评估 → `stockx/result_store.py` 落库）；也可单独 `python -m stockx.result_store --uzi-json data/_uzi_review/uzi_eval_<日期>.json --apply`。数据源表：`recommend_pool`（标的清单）、`bars_1d`、`valuation`、`financials`、`fund_flow_daily`
+**Purpose:** 把「某推荐日的 UZI 复核产物」从 JSON 文件搬进库，使共识分、两套标记与推荐池可按 `(symbol, rec_date)` 联查，Dashboard `/api/uzi` 优先读本表
+
+| Column | Type | Description |
+|--------|------|-------------|
+| symbol | VARCHAR PK | 股票代码（6 位） |
+| rec_date | DATE PK | 推荐日，与 `recommend_pool.rec_date` 对齐 |
+| name / industry | VARCHAR | 名称 / 行业 |
+| price / pe_ttm / pb | DOUBLE | 推荐日收盘价 / PE(TTM) / PB |
+| market_cap_yi / turnover | DOUBLE | 总市值（亿元）/ 换手率 |
+| pe_quantile | VARCHAR | PE 分位展示串（如 `21.1%`），源产物原样保留 |
+| pe_5y_median | DOUBLE | 近 5 年 PE 中位数 |
+| revenue_ttm_yi / net_profit_ttm_yi | DOUBLE | TTM 营收 / 归母净利（亿元） |
+| roe / net_margin / revenue_growth | VARCHAR | ROE / 净利率 / 营收增速展示串 |
+| debt_ratio | DOUBLE | 资产负债率（%） |
+| stage / rsi / trap_level | VARCHAR | 技术阶段 / RSI 档位 / 杀猪盘风险档位 |
+| uzi_fundamental_score | DOUBLE | UZI 基本面维度分 |
+| uzi_consensus | DOUBLE | 66 人评委共识分（0~100），**原样搬运，不与 `recommend_pool.score` 合并** |
+| uzi_verdict | VARCHAR | 共识结论文案 |
+| consensus_valid / consensus_warning | BOOLEAN / VARCHAR | 共识是否有效 / 无效原因 |
+| hollow_pct | DOUBLE | 空心化比例 |
+| signal_bullish/neutral/bearish/skip | INTEGER | 方向票分布（多 / 中 / 空 / 弃权） |
+| vote_strongly_buy/buy/watch/wait/avoid/na/skip | INTEGER | 动作票分布（强买 / 买入 / 关注 / 观望 / 回避 / 不适用 / 弃权） |
+| uzi_mark | VARCHAR | **U 标记**（动作口径：共识有效 + 共识≥40 + 买入票>回避票），空串表示未通过 |
+| uzi_pass | BOOLEAN | U 标记布尔镜像 |
+| uzi_dir_mark | VARCHAR | **D 标记**（方向口径：共识有效 + 共识≥40 + 多头票>空头票），空串表示未通过 |
+| uzi_dir_pass | BOOLEAN | D 标记布尔镜像 |
+| model_invalid | BOOLEAN | 建模失效（截面 IRR 方差趋近 0 时为真） |
+| excluded_investors | INTEGER | 被剔除评委数量（源为列表，落库只存长度） |
+| consensus_before_prune | DOUBLE | 剔除评委前的共识分 |
+| dcf_intrinsic / dcf_safety_margin_pct / lbo_irr_pct | DOUBLE | DCF 内在价值 / 安全边际 / LBO IRR |
+| research_rating / target_price / upside_pct | VARCHAR / DOUBLE / DOUBLE | 研究评级 / 目标价 / 上行空间 |
+| uzi_pass_checks / uzi_dir_checks | VARCHAR | U / D 判定逐条检查（JSON 数组文本） |
+| school_scores | VARCHAR | 分学派共识（JSON 对象文本） |
+| top_bullish / top_bearish | VARCHAR | 最看多 / 最看空投资人（JSON 数组文本，各取前 3） |
+| model_invalid_flags | VARCHAR | 失效原因标记（JSON 数组文本） |
+| generated_at | TIMESTAMP | 评估生成时间 |
+
+```sql
+CREATE TABLE uzi_review (
+    symbol VARCHAR NOT NULL, rec_date DATE NOT NULL, name VARCHAR, industry VARCHAR,
+    price DOUBLE, pe_ttm DOUBLE, pb DOUBLE, market_cap_yi DOUBLE, turnover DOUBLE,
+    pe_quantile VARCHAR, pe_5y_median DOUBLE, revenue_ttm_yi DOUBLE, net_profit_ttm_yi DOUBLE,
+    roe VARCHAR, net_margin VARCHAR, debt_ratio DOUBLE, revenue_growth VARCHAR,
+    stage VARCHAR, rsi VARCHAR, trap_level VARCHAR,
+    uzi_fundamental_score DOUBLE, uzi_consensus DOUBLE, uzi_verdict VARCHAR,
+    consensus_valid BOOLEAN, consensus_warning VARCHAR, hollow_pct DOUBLE,
+    signal_bullish INTEGER, signal_neutral INTEGER, signal_bearish INTEGER, signal_skip INTEGER,
+    vote_strongly_buy INTEGER, vote_buy INTEGER, vote_watch INTEGER, vote_wait INTEGER,
+    vote_avoid INTEGER, vote_na INTEGER, vote_skip INTEGER,
+    uzi_mark VARCHAR, uzi_pass BOOLEAN, uzi_dir_mark VARCHAR, uzi_dir_pass BOOLEAN,
+    model_invalid BOOLEAN, excluded_investors INTEGER, consensus_before_prune DOUBLE,
+    dcf_intrinsic DOUBLE, dcf_safety_margin_pct DOUBLE, lbo_irr_pct DOUBLE,
+    research_rating VARCHAR, target_price DOUBLE, upside_pct DOUBLE,
+    uzi_pass_checks VARCHAR, uzi_dir_checks VARCHAR, school_scores VARCHAR,
+    top_bullish VARCHAR, top_bearish VARCHAR, model_invalid_flags VARCHAR,
+    generated_at TIMESTAMP,
+    PRIMARY KEY (symbol, rec_date)
+);
+```
+
+**口径约束：** 同一标的同一推荐日仅一行；重跑走 `ON CONFLICT DO UPDATE` 覆盖。嵌套明细（`checks` / `school_scores` / `top_*` / `model_invalid_flags`）以 JSON 文本入库，不降维不丢字段。`uzi_mark` / `uzi_dir_mark` 空值存空串而非 NULL。本表登记在 `schemas.AUX_SCHEMAS`，不参与 M1 核心建表。
+
+---
+
+### 28. stock_recommend_v2 — 多因子全量选股截面 [v5.8.1 NEW]
+**Source:** `python stock_recommend_v2.py`（产出 `data/stock_recommend_v2.csv`）→ `python -m stockx.result_store --v2-csv data/stock_recommend_v2.csv --apply`。数据源表：`bars_1d`、`valuation`、`financials`、`fund_flow_daily`
+**Purpose:** 把全市场多因子评分截面（数千行）落库，支持按基准日查、按综合分排序、与推荐池 / UZI 复核按股票联查
+
+| Column | Type | Description |
+|--------|------|-------------|
+| symbol | VARCHAR PK | 股票代码（6 位，CSV 内代码统一补齐） |
+| rank_date | DATE PK | 基准日（CSV 无日期列，取 `bars_1d` 最新交易日，可用 `--date` 覆盖） |
+| code_full | VARCHAR | 带市场后缀代码（如 `600989.SH`） |
+| value_score / profit_score / momentum_score / capital_score | DOUBLE | 估值 / 盈利 / 动量 / 资金四维分 |
+| trap_risk | DOUBLE | 杀猪盘安全分（<50 触发高风险警示） |
+| composite | DOUBLE | 综合分（截面排序依据） |
+| signal | VARCHAR | 信号档位（如 `strong_bullish`） |
+| reasons | VARCHAR | 评分理由串 |
+| pe_ttm / pb_mrq / ps_ttm / pcf_ttm | DOUBLE | 四类估值指标 |
+| close / pct_chg / amount | DOUBLE | 收盘价 / 涨跌幅 / 成交额 |
+| rank | INTEGER | 截面排名（综合分降序） |
+| generated_at | TIMESTAMP | 落库时间 |
+
+```sql
+CREATE TABLE stock_recommend_v2 (
+    symbol VARCHAR NOT NULL, rank_date DATE NOT NULL, code_full VARCHAR,
+    value_score DOUBLE, profit_score DOUBLE, momentum_score DOUBLE, capital_score DOUBLE,
+    trap_risk DOUBLE, composite DOUBLE, signal VARCHAR, reasons VARCHAR,
+    pe_ttm DOUBLE, pb_mrq DOUBLE, ps_ttm DOUBLE, pcf_ttm DOUBLE,
+    close DOUBLE, pct_chg DOUBLE, amount DOUBLE, rank INTEGER,
+    generated_at TIMESTAMP,
+    PRIMARY KEY (symbol, rank_date)
+);
+```
+
+**口径约束：** 同一标的同一基准日仅一行；全量重跑走 `ON CONFLICT DO UPDATE` 覆盖，行数不膨胀。本表是「多因子截面」，与 `recommend_pool`（三逻辑推荐池）、`uzi_review`（评委共识）是三套独立体系，**禁止把三者的分数加权成一个总分**。本表登记在 `schemas.AUX_SCHEMAS`。
+
+---
+
 ## Current Statistics
 
 | Table | Rows | Distinct Stocks | Description |
@@ -702,8 +803,10 @@ CREATE TABLE recommend_pool (
 | profit_forecast | 15 | 5 | Analyst EPS consensus (10jqka, synced 2026-10-28) |
 | a_adj_factor | — | — | Adjustment factors (easy_tdx get_xdxr_info, v3.3.0 planned) |
 | cb_bond_daily | 1,241 | 1,241 | 可转债日度快照（2026-11-02～11-05 四个交易日，当日腾讯报价 + 东财元数据，历史日通达信盘后包不复权） |
-| recommend_pool | 84 | 21 | 推荐股票池（v5.5.14，8 个推荐日，A 22 / B 61 / C 1 行，同主键 UPSERT） |
-| **TOTAL** | **19,586,057** | | |
+| recommend_pool | 70 | 39 | 推荐股票池（v5.5.14，4 个推荐日，同主键 UPSERT） |
+| uzi_review | 18 | 18 | UZI 66 人评委复核（v5.8.1，2026-12-10 一期，U 标记 2 只） |
+| stock_recommend_v2 | 3,267 | 3,267 | 多因子全量选股截面（v5.8.1，2026-12-10 一期） |
+| **TOTAL** | **19,589,342** | | |
 
 ---
 

@@ -308,26 +308,66 @@ python dashboard.py --host 127.0.0.1 --port 8765     # 显式写法，等价于�
 - 推荐池字段口径与表结构见 [duckdb_guide.md](duckdb_guide.md) 4.7、`SCHEMA.md` 第 26 节；
 - 判定与价位方案复用 `three_logic_screen.py`，本模块只记录不判定（阈值改一处即可）；
 - Dashboard 除收藏夹 `POST /api/favorites` 外只读：GET 接口共六个（`/api/dates`、`/api/recommendations`、`/api/uzi`、`/api/stock/<symbol>`、`/api/health`、`/api/favorites`）；
-- UZI 复核数据更新顺序：先 `python _uzi_local_eval.py --date <推荐日>`（产物落 `data/_uzi_review/`），
+- UZI 复核数据更新顺序：先 `python _uzi_local_eval.py --date <推荐日>`（产物落 `data/_uzi_review/`，加 `--apply` 同轮落库），
   再 `python _uzi_report.py` 出横向报告；Dashboard 只读产物、不负责生成；
-- 个股页含 K 线（MA + 支撑压力）、大资金流向、价格预判（均线 / 高低点 / ATR / 主力资金的技术位推演）与推荐历史。
-
-### 7.2 Dashboard 收藏夹（v5.8.0）
-
-收藏夹是**用户数据**，落 `data/favorites.json`（`{"version":1,"folders":[{"name","created_at","stocks":[{"code","name","note","added_at"}]}]}`），不写 DuckDB、不影响选股结果。写入只经 `POST /api/favorites`：临时文件 + `os.replace` 原子替换，进程内 `_FAV_LOCK` 串行化，并发写不丢数据；`默认收藏` 恒存在且不可改名/删除（主表格 ★ 一键收藏依赖它）。
-
-```bash
-curl -s http://127.0.0.1:8765/api/favorites            # 读全量状态（folders / codes / total / default_folder）
-curl -s -X POST http://127.0.0.1:8765/api/favorites -H "Content-Type: application/json" -d '{"action":"add_folder","name":"核心持仓"}'
-curl -s -X POST http://127.0.0.1:8765/api/favorites -H "Content-Type: application/json" -d '{"action":"add_stock","folder":"核心持仓","code":"600519","name":"贵州茅台","note":"看 3 年"}'
-curl -s -X POST http://127.0.0.1:8765/api/favorites -H "Content-Type: application/json" -d '{"action":"update_note","folder":"核心持仓","code":"600519","note":"改后注释"}'
-curl -s -X POST http://127.0.0.1:8765/api/favorites -H "Content-Type: application/json" -d '{"action":"move_stock","folder":"核心持仓","code":"600519","to":"默认收藏"}'
-curl -s -X POST http://127.0.0.1:8765/api/favorites -H "Content-Type: application/json" -d '{"action":"unfavorite","code":"600519"}'
-```
-
-动作全集：`add_folder` / `rename_folder` / `delete_folder` / `add_stock` / `update_note` / `move_stock` / `remove_stock` / `unfavorite`；失败返回 HTTP 400 + `{"ok":false,"error":"..."}`，成功回传与 GET 同构的全量状态（前端据此整体重绘，不做增量猜测）。
-
+- 个股页含 K 线（MA + 支撑压力）、大资金流向、价格预判（均线 / 高低点 / ATR / 主力资金的技术位推演）与推荐历史。
+
+
+
+### 7.2 Dashboard 收藏夹（v5.8.0）
+
+
+
+收藏夹是**用户数据**，落 `data/favorites.json`（`{"version":1,"folders":[{"name","created_at","stocks":[{"code","name","note","added_at"}]}]}`），不写 DuckDB、不影响选股结果。写入只经 `POST /api/favorites`：临时文件 + `os.replace` 原子替换，进程内 `_FAV_LOCK` 串行化，并发写不丢数据；`默认收藏` 恒存在且不可改名/删除（主表格 ★ 一键收藏依赖它）。
+
+
+
+```bash
+
+curl -s http://127.0.0.1:8765/api/favorites            # 读全量状态（folders / codes / total / default_folder）
+
+curl -s -X POST http://127.0.0.1:8765/api/favorites -H "Content-Type: application/json" -d '{"action":"add_folder","name":"核心持仓"}'
+
+curl -s -X POST http://127.0.0.1:8765/api/favorites -H "Content-Type: application/json" -d '{"action":"add_stock","folder":"核心持仓","code":"600519","name":"贵州茅台","note":"看 3 年"}'
+
+curl -s -X POST http://127.0.0.1:8765/api/favorites -H "Content-Type: application/json" -d '{"action":"update_note","folder":"核心持仓","code":"600519","note":"改后注释"}'
+
+curl -s -X POST http://127.0.0.1:8765/api/favorites -H "Content-Type: application/json" -d '{"action":"move_stock","folder":"核心持仓","code":"600519","to":"默认收藏"}'
+
+curl -s -X POST http://127.0.0.1:8765/api/favorites -H "Content-Type: application/json" -d '{"action":"unfavorite","code":"600519"}'
+
+```
+
+
+
+动作全集：`add_folder` / `rename_folder` / `delete_folder` / `add_stock` / `update_note` / `move_stock` / `remove_stock` / `unfavorite`；失败返回 HTTP 400 + `{"ok":false,"error":"..."}`，成功回传与 GET 同构的全量状态（前端据此整体重绘，不做增量猜测）。
+
+
+
 运维口径：同一只股票可在多个文件夹各存一条注释；`remove_stock` 只从指定文件夹移除，`unfavorite` 从全部文件夹移除；备份/迁移收藏夹＝整文件拷贝 `data/favorites.json`（属用户数据，不可由流水线重建）。
+
+### 7.3 结果落库（`stockx.result_store`，v5.8.1）
+
+把文件形态的结果产物翻译成表并 UPSERT；只做形状翻译，不重算分数与判定。缺省 dry-run 只打印行数与日期。
+
+```bash
+python -m stockx.result_store                                    # dry-run：自动发现最新产物，只统计
+python -m stockx.result_store --uzi-json data/_uzi_review/uzi_eval_2026-12-10.json --apply   # UZI → uzi_review
+python -m stockx.result_store --v2-csv data/stock_recommend_v2.csv --apply                  # 选股截面 → stock_recommend_v2
+python -m stockx.result_store --v2-csv data/stock_recommend_v2.csv --date 2026-12-10 --apply # 覆盖基准日
+python _uzi_local_eval.py --date 2026-12-10 --apply             # 评估 + 落库一步到位
+```
+
+| 产物 | 目标表 | 主键 | 日期来源 |
+|---|---|---|---|
+| `data/_uzi_review/uzi_eval_<日期>.json` | `uzi_review` | `symbol + rec_date` | 文件名日期 / 产物 `rec_date` |
+| `data/stock_recommend_v2.csv` | `stock_recommend_v2` | `symbol + rank_date` | CSV 无日期列 → `bars_1d` 最新交易日，`--date` 可覆盖 |
+
+- 嵌套明细（`checks` / `school_scores` / `top_bullish` / `top_bearish` / `model_invalid_flags`）以 JSON 文本入库，不降维；
+- 同主键重跑走 `ON CONFLICT DO UPDATE`，行数不膨胀（幂等）；
+- 三套体系分表存放：`recommend_pool`（三逻辑推荐池）、`uzi_review`（评委共识）、`stock_recommend_v2`（多因子截面），
+  **禁止加权合并成一个总分**；表结构见 `SCHEMA.md` 第 27 / 28 节，Dashboard `/api/uzi` 读库优先；
+- 回归门禁：`python -m pytest tests/test_result_store.py -q`。
 
 ## 8. 增量与断点口径
 

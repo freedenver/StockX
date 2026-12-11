@@ -907,6 +907,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument('--codes', help='逗号分隔的代码清单，缺省从 recommend_pool 该日去重取')
     p.add_argument('--limit', type=int, default=LIMIT_DEFAULT,
                    help=f'只评估前 N 只（按代码升序），缺省 {LIMIT_DEFAULT} = 全部')
+    p.add_argument('--apply', action='store_true',
+                   help='评估后把结果 UPSERT 进 DuckDB 表 uzi_review（缺省只写 JSON 文件）')
     return p.parse_args(argv)
 
 
@@ -994,6 +996,15 @@ def main(argv: list[str] | None = None) -> int:
     }
     META_FILE.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding='utf-8')
     print(f'\n写入 {dated}\n写入 {LATEST_FILE}\n写入 {META_FILE}', flush=True)
+
+    if args.apply:
+        from stockx.result_store import uzi_rows_from_payload, write_uzi_rows
+        rows = uzi_rows_from_payload(results, str(rec_date),
+                                     datetime.fromisoformat(meta['generated_at']))
+        with get_connection() as wdb:
+            n = write_uzi_rows(wdb, rows)
+        print(f'[APPLY] {rec_date} 写入 {n} 行 -> uzi_review', flush=True)
+
     return 0
 
 

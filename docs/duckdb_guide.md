@@ -180,7 +180,9 @@ ORDER BY double_low LIMIT 10;
 
 | 表 | 主键 | 行数 | 说明 |
 |----|------|------|------|
-| `recommend_pool` | (symbol, rec_date, logic_code) | 84（2026-11-17 首轮，8 个推荐日 / 21 只标的） | 推荐股票池：推荐日 / 选股逻辑（`logic_code` A/B/C + `logic_text` 口径全文）/ 名称 / 现价 / 买入区间（`entry_low`~`entry_high`）/ 止损 / 目标1 / 目标2 / 盈亏比 / `pe_ttm` / `pe_pct`（0~100 百分数）/ `div_yield` / `roe` / `total_shares`（亿股）/ `eps` / `bps` / `score` / `created_at`。写入方唯一：`python -m stockx.recommend_pool --apply`（判定复用 `three_logic_screen.py`，同主键 UPSERT 覆盖）；读取方：`dashboard.py` 与 `stockx.recommend_pool.query_by_date/query_by_symbol` |
+| `recommend_pool` | (symbol, rec_date, logic_code) | 70（4 个推荐日 / 39 只标的） | 推荐股票池：推荐日 / 选股逻辑（`logic_code` A/B/C + `logic_text` 口径全文）/ 名称 / 现价 / 买入区间（`entry_low`~`entry_high`）/ 止损 / 目标1 / 目标2 / 盈亏比 / `pe_ttm` / `pe_pct`（0~100 百分数）/ `div_yield` / `roe` / `total_shares`（亿股）/ `eps` / `bps` / `score` / `created_at`。写入方唯一：`python -m stockx.recommend_pool --apply`（判定复用 `three_logic_screen.py`，同主键 UPSERT 覆盖）；读取方：`dashboard.py` 与 `stockx.recommend_pool.query_by_date/query_by_symbol` |
+| `uzi_review` | (symbol, rec_date) | 18（2026-12-10 一期） | UZI 66 人评委复核：基本面分 / 共识分 / U 标记（动作口径）/ D 标记（方向口径）/ 方向票与动作票分布 / DCF 与目标价；`checks` / `school_scores` / `top_*` / `model_invalid_flags` 以 JSON 文本列存放。写入方：`python _uzi_local_eval.py --apply` 或 `python -m stockx.result_store --uzi-json <产物> --apply`；读取方：`dashboard.py` 的 `/api/uzi`（库优先、缺表回退 JSON） |
+| `stock_recommend_v2` | (symbol, rank_date) | 3,267（2026-12-10 一期） | 多因子全量选股截面：估值 / 盈利 / 动量 / 资金四维分 + `trap_risk` + `composite` + `signal` + `reasons` + `pe_ttm` / `pb_mrq` / `ps_ttm` / `pcf_ttm` + 行情 + 截面 `rank`。写入方：`python -m stockx.result_store --v2-csv data/stock_recommend_v2.csv --apply` |
 
 ```sql
 -- 某日推荐了哪些股票、各自逻辑
@@ -191,9 +193,16 @@ ORDER BY logic_code, score DESC;
 -- 某只股票历史被推荐过几次、当时逻辑
 SELECT rec_date, logic_code, price, pe_pct, roe FROM recommend_pool
 WHERE symbol = '600600' ORDER BY rec_date DESC;
+
+-- 推荐池 × UZI 复核 × 多因子截面联查（三套分数并列，不合并）
+SELECT p.symbol, p.name, p.score AS pool_score, u.uzi_consensus, u.uzi_mark, v.composite, v.signal
+FROM recommend_pool p
+LEFT JOIN uzi_review u ON u.symbol = p.symbol AND u.rec_date = p.rec_date
+LEFT JOIN stock_recommend_v2 v ON v.symbol = p.symbol AND v.rank_date = p.rec_date
+WHERE p.rec_date = DATE '2026-12-10' ORDER BY p.score DESC;
 ```
 
-> **口径约束**：`recommend_pool` 只做「记录与查询」，选股阈值与价位算法一律以 `three_logic_screen.py` 为唯一真相源；同 `(symbol, rec_date, logic_code)` 重跑覆盖，不产生重复行。该表属应用派生表，不参与 M1 核心 schema 建表流程（登记在 `schemas.AUX_SCHEMAS`）。
+> **口径约束**：`recommend_pool` 只做「记录与查询」，选股阈值与价位算法一律以 `three_logic_screen.py` 为唯一真相源；同 `(symbol, rec_date, logic_code)` 重跑覆盖，不产生重复行。`uzi_review` / `stock_recommend_v2` 同样只搬运产物字段（共识分与标记由评估层判定，落库不重算），主键重跑 UPSERT 覆盖。三张表属应用派生表，不参与 M1 核心 schema 建表流程（均登记在 `schemas.AUX_SCHEMAS`）。**三套评分体系并列存放，禁止加权合并成单一总分。**
 
 ---
 

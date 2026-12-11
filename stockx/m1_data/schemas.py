@@ -24,7 +24,7 @@
 【04 关键口径】
   三张清单的职责分工（易混，务必区分）：
     ALL_SCHEMAS —— 核心表（12 张）。init_schema 只按此清单建表。
-    AUX_SCHEMAS —— 辅助表（13 张）。不参与自动建表，由各自同步脚本自行建/写。
+    AUX_SCHEMAS —— 辅助表（15 张）。不参与自动建表，由各自同步脚本自行建/写。
     两者互不重叠，同一张表禁止同时出现在两个清单里。
   SCHEMA_BY_NAME / SCHEMA_BY_TYPE —— 只索引 ALL_SCHEMAS，即查不到辅助表。
     按名查辅助表会 KeyError，调用方必须自行处理。
@@ -664,6 +664,113 @@ TABLE_SCREEN_PEG_RESULT = TableSchema(
 )
 
 
+TABLE_UZI_REVIEW = TableSchema(
+    name="uzi_review",
+    data_type=DataType.A_STOCK_LIST,
+    primary_key=("symbol", "rec_date"),
+    date_column="rec_date",
+    columns=(
+        ("symbol",                 "VARCHAR NOT NULL"),
+        ("rec_date",               "DATE NOT NULL"),
+        ("name",                   "VARCHAR"),
+        ("industry",               "VARCHAR"),
+        ("price",                  "DOUBLE"),
+        ("pe_ttm",                 "DOUBLE"),
+        ("pb",                     "DOUBLE"),
+        ("market_cap_yi",          "DOUBLE"),
+        ("turnover",               "DOUBLE"),
+        ("pe_quantile",            "VARCHAR"),
+        ("pe_5y_median",           "DOUBLE"),
+        ("revenue_ttm_yi",         "DOUBLE"),
+        ("net_profit_ttm_yi",      "DOUBLE"),
+        ("roe",                    "VARCHAR"),
+        ("net_margin",             "VARCHAR"),
+        ("debt_ratio",             "DOUBLE"),
+        ("revenue_growth",         "VARCHAR"),
+        ("stage",                  "VARCHAR"),
+        ("rsi",                    "VARCHAR"),
+        ("trap_level",             "VARCHAR"),
+        ("uzi_fundamental_score",  "DOUBLE"),
+        ("uzi_consensus",          "DOUBLE"),
+        ("uzi_verdict",            "VARCHAR"),
+        ("consensus_valid",        "BOOLEAN"),
+        ("consensus_warning",      "VARCHAR"),
+        ("hollow_pct",             "DOUBLE"),
+        ("signal_bullish",         "INTEGER"),
+        ("signal_neutral",         "INTEGER"),
+        ("signal_bearish",         "INTEGER"),
+        ("signal_skip",            "INTEGER"),
+        ("vote_strongly_buy",      "INTEGER"),
+        ("vote_buy",               "INTEGER"),
+        ("vote_watch",             "INTEGER"),
+        ("vote_wait",              "INTEGER"),
+        ("vote_avoid",             "INTEGER"),
+        ("vote_na",                "INTEGER"),
+        ("vote_skip",              "INTEGER"),
+        ("uzi_mark",               "VARCHAR"),
+        ("uzi_pass",               "BOOLEAN"),
+        ("uzi_dir_mark",           "VARCHAR"),
+        ("uzi_dir_pass",           "BOOLEAN"),
+        ("model_invalid",          "BOOLEAN"),
+        ("excluded_investors",     "INTEGER"),
+        ("consensus_before_prune", "DOUBLE"),
+        ("dcf_intrinsic",          "DOUBLE"),
+        ("dcf_safety_margin_pct",  "DOUBLE"),
+        ("lbo_irr_pct",            "DOUBLE"),
+        ("research_rating",        "VARCHAR"),
+        ("target_price",           "DOUBLE"),
+        ("upside_pct",             "DOUBLE"),
+        ("uzi_pass_checks",        "VARCHAR"),
+        ("uzi_dir_checks",         "VARCHAR"),
+        ("school_scores",          "VARCHAR"),
+        ("top_bullish",            "VARCHAR"),
+        ("top_bearish",            "VARCHAR"),
+        ("model_invalid_flags",    "VARCHAR"),
+        ("generated_at",           "TIMESTAMP"),
+    ),
+    description=(
+        "UZI 66 人评委复核结果（`_uzi_local_eval.py` 产出，由 `stockx/result_store.py` 落库）："
+        "按 (标的, 推荐日) 记录 UZI 基本面分、66 人共识分、两套标记（U 动作口径 / D 方向口径）、"
+        "方向票与动作票分布、DCF/研究目标价，以及 checks / school_scores / top 投资人等 JSON 明细。"
+        "共识分与 recommend_pool.score 是两套独立体系，禁止加权合并。"
+    ),
+)
+
+TABLE_STOCK_RECOMMEND_V2 = TableSchema(
+    name="stock_recommend_v2",
+    data_type=DataType.A_STOCK_LIST,
+    primary_key=("symbol", "rank_date"),
+    date_column="rank_date",
+    columns=(
+        ("symbol",       "VARCHAR NOT NULL"),
+        ("rank_date",    "DATE NOT NULL"),
+        ("code_full",    "VARCHAR"),
+        ("value_score",  "DOUBLE"),
+        ("profit_score", "DOUBLE"),
+        ("momentum_score", "DOUBLE"),
+        ("capital_score",  "DOUBLE"),
+        ("trap_risk",      "DOUBLE"),
+        ("composite",      "DOUBLE"),
+        ("signal",         "VARCHAR"),
+        ("reasons",        "VARCHAR"),
+        ("pe_ttm",         "DOUBLE"),
+        ("pb_mrq",         "DOUBLE"),
+        ("ps_ttm",         "DOUBLE"),
+        ("pcf_ttm",        "DOUBLE"),
+        ("close",          "DOUBLE"),
+        ("pct_chg",        "DOUBLE"),
+        ("amount",         "DOUBLE"),
+        ("rank",           "INTEGER"),
+        ("generated_at",   "TIMESTAMP"),
+    ),
+    description=(
+        "多因子全量选股结果（`stock_recommend_v2.py` 产出的 `data/stock_recommend_v2.csv`，"
+        "由 `stockx/result_store.py` 落库）：估值/盈利/动量/资金/安全五维分 + 综合分 + 信号 + 理由，"
+        "覆盖全市场评分截面（数千行）。与 recommend_pool 的三逻辑推荐池是两套不同体系。"
+    ),
+)
+
+
 AUX_SCHEMAS: list[TableSchema] = [
     TABLE_CONCEPT_BLOCKS,
     TABLE_FINANCIALS_RAW,
@@ -679,6 +786,8 @@ AUX_SCHEMAS: list[TableSchema] = [
     TABLE_CB_BOND_DAILY,
     TABLE_LHB_DETAIL,
     TABLE_SCREEN_PEG_RESULT,
+    TABLE_UZI_REVIEW,
+    TABLE_STOCK_RECOMMEND_V2,
 ]
 
 

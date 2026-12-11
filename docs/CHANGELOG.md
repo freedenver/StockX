@@ -2,6 +2,60 @@
 
 > 按版本倒序。每条只写「版本 / 日期 / 核心变更 / 影响范围」，架构原理见 [architecture.md](architecture.md)，命令见 [data_pipeline.md](data_pipeline.md)。
 
+## v5.8.1 (2026-12-11) — 所有结果数据落盘 DuckDB（UZI 复核 / 多因子选股 / Dashboard 读库）
+
+### 一、需求
+
+- 推荐池、UZI 66 人评委复核、多因子全量选股三类结果此前只以 JSON / CSV 文件存在，无法用 SQL 复核、
+  无法与推荐池按 `(symbol, rec_date)` 联查。要求「所有数据落盘 DuckDB」。
+
+### 二、新增表（`stockx/m1_data/schemas.py`，均登记 `AUX_SCHEMAS`）
+
+- `uzi_review`（主键 `symbol + rec_date`，57 列）：UZI 基本面分、66 人共识分、U / D 两套标记、
+  方向票与动作票分布、DCF / 研究目标价，以及 `checks` / `school_scores` / `top_*` / `model_invalid_flags`
+  等嵌套明细（JSON 文本入库，不降维）；
+- `stock_recommend_v2`（主键 `symbol + rank_date`，20 列）：多因子五维分 + 综合分 + 信号 + 理由 + 估值指标，
+  覆盖全市场评分截面；
+- `AUX_SCHEMAS` 由 13 张增至 15 张；`stockx/db.py` 新增 `TABLE_UZI_REVIEW` / `TABLE_STOCK_RECOMMEND_V2` 常量。
+
+### 三、新增落库模块（`stockx/result_store.py`）
+
+- 纯翻译层：`uzi_rows_from_payload()`（JSON → 行，跳过 `error` 项）、`v2_rows_from_df()`（CSV → 行，代码统一补齐 6 位）；
+- 写库：`ensure_table()` 幂等建表 + `write_uzi_rows()` / `write_v2_rows()` 主键 UPSERT，
+  同 `(symbol, 日期)` 重跑覆盖不产生重复行；
+- 查询：`query_uzi()` / `query_v2()` 缺省取表内最新日期，`list_uzi_dates()` / `latest_trade_date()` 辅助推断基准日；
+- CLI：`python -m stockx.result_store [--uzi-json PATH] [--v2-csv PATH] [--date] [--apply]`，缺省 dry-run 只统计。
+
+### 四、链路改造
+
+- `_uzi_local_eval.py` 新增 `--apply`：评估并写 JSON 后，用同一份结果直接 UPSERT 进 `uzi_review`；
+- `dashboard.py` 的 `/api/uzi` 改为 **DuckDB 优先**：`_uzi_rows_from_db()` 从 `uzi_review` 重建前端结构
+  （JSON 列解码、票型拆分、`top_*` 截前 3），表缺失或该日无数据时**回退 JSON 产物**；
+  两条路径都只搬运字段，不在服务端重算共识或标记；
+- `stock_recommend_v2.py` 本身未改动，其 CSV 由 `result_store` 独立落库（CSV 无日期列，
+  `rank_date` 取 `bars_1d` 最新交易日，可用 `--date` 覆盖）。
+
+### 五、影响范围
+
+- 表结构：新增 2 张辅助表，现有 24 张表零改动；
+- 接口：`/api/uzi` 返回结构不变（新增 `meta.source = "duckdb.uzi_review"` 标记数据来源），前端零改动；
+- 口径：`uzi_review`（评委共识）、`stock_recommend_v2`（多因子截面）、`recommend_pool`（三逻辑推荐池）
+  三套体系分表存放，禁止加权合并。
+
+### 六、验证
+
+- `python -m py_compile` 六个改动文件 → OK；
+- `python -m pytest tests/test_result_store.py -q` → **18 passed**（表结构 / 翻译层 / 幂等 / 真实库冒烟）；
+- 全量 `python -m pytest tests/ -q` → **545 passed in 38.19s**；
+- 专项自检（输出见 `data/logs/result_store_selfcheck.txt`）：`uzi_review` 18 行 / 18 只 / 1 个日期，
+  `stock_recommend_v2` 3,267 行 / 3,267 只 / 1 个日期，`recommend_pool` 70 行 / 39 只 / 4 个日期；
+  代码长度违规 0、主键重复 0、`school_scores` 空值 0、U 标记 2 只、D 标记 0 只、日期跨度 2026-12-10 单日；
+- 落库实测：`uzi_review` 18 行（18 只，2026-12-10 一期，U 标记 2 只：宝丰能源 44.8 / 东鹏饮料 41.9，
+  无 D 标记，18 只均 `model_invalid=true`）；`stock_recommend_v2` 3,267 行（3,267 只，代码全为 6 位）；
+  重跑 `--apply` 后两表行数不变（幂等成立）；
+- 接口实测：`dashboard.uzi_evaluations('2026-12-10')` → `available=true`、`source=duckdb.uzi_review`、
+  18 行、首行宝丰能源共识 44.8 / U 标记 / 3 条 checks / 9 个学派；`2026-12-09` → `available=false`（无该期数据）。
+
 ## v5.8.0 (2026-12-09) — Dashboard 新增收藏夹（自定义文件夹 + 注释）
 
 ### 一、需求

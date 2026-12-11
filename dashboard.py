@@ -111,6 +111,7 @@ from urllib.parse import parse_qs, urlparse
 import pandas as pd
 
 from stockx.db import TABLE_RECOMMEND_POOL, connect
+from stockx.result_store import query_uzi as _db_query_uzi
 from stockx.units import CASH_DIV_PER_SHARES
 
 _ROOT = Path(__file__).resolve().parent
@@ -475,12 +476,107 @@ def dates() -> list[dict]:
     return _records(df)
 
 
+def _uzi_json_dict(value):
+    """把库内 JSON 文本列还原成 dict / list；空值回落空容器。"""
+    if not value:
+        return None
+    try:
+        return json.loads(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _uzi_rows_from_db(date=None):
+    """从 DuckDB `uzi_review` 读取复核结果并重建前端所需结构。
+
+    只做字段搬运与 JSON 解码，不重算共识分、不复算 U 标记 / D 标记阈值。
+    表内该日无数据时返回 None，由调用方回退到 JSON 产物。
+    """
+    try:
+        with connect(read_only=True) as conn:
+            df = _db_query_uzi(conn, date)
+    except Exception:  # 表未建或库被占用时静默回退到 JSON
+        return None
+    if df is None or df.empty:
+        return None
+
+    rec_date = str(df.iloc[0]["rec_date"])[:10]
+
+    def _i(v):
+        return 0 if v is None or pd.isna(v) else int(v)
+
+    rows: list[dict] = []
+    for _, r in df.iterrows():
+        row = {
+            "code": r["symbol"],
+            "name": r["name"],
+            "industry": r["industry"],
+            "price": r["price"],
+            "pe_ttm": r["pe_ttm"],
+            "pe_quantile": r["pe_quantile"],
+            "uzi_fundamental_score": r["uzi_fundamental_score"],
+            "uzi_consensus": r["uzi_consensus"],
+            "verdict": r["uzi_verdict"],
+            "consensus_valid": bool(r["consensus_valid"]) if not pd.isna(r["consensus_valid"]) else None,
+            "consensus_warning": r["consensus_warning"],
+            "hollow_pct": r["hollow_pct"],
+            "signal_distribution": {
+                "bullish": _i(r["signal_bullish"]), "neutral": _i(r["signal_neutral"]),
+                "bearish": _i(r["signal_bearish"]), "skip": _i(r["signal_skip"]),
+            },
+            "vote_distribution": {
+                "strongly_buy": _i(r["vote_strongly_buy"]), "buy": _i(r["vote_buy"]),
+                "watch": _i(r["vote_watch"]), "wait": _i(r["vote_wait"]),
+                "avoid": _i(r["vote_avoid"]), "n_a": _i(r["vote_na"]), "skip": _i(r["vote_skip"]),
+            },
+            "school_scores": _uzi_json_dict(r["school_scores"]) or {},
+            "top_bullish": (_uzi_json_dict(r["top_bullish"]) or [])[:UZI_TOP_INVESTORS],
+            "top_bearish": (_uzi_json_dict(r["top_bearish"]) or [])[:UZI_TOP_INVESTORS],
+            "model_invalid": bool(r["model_invalid"]),
+            "excluded_investors": _i(r["excluded_investors"]),
+            "uzi_pass": bool(r["uzi_pass"]),
+            "uzi_mark": r["uzi_mark"] or "",
+            "uzi_pass_checks": _uzi_json_dict(r["uzi_pass_checks"]) or [],
+            "uzi_dir_pass": bool(r["uzi_dir_pass"]),
+            "uzi_dir_mark": r["uzi_dir_mark"] or "",
+            "uzi_dir_checks": _uzi_json_dict(r["uzi_dir_checks"]) or [],
+            "dcf_intrinsic": r["dcf_intrinsic"],
+            "target_price": r["target_price"],
+        }
+        rows.append({k: _val(v) for k, v in row.items()})
+
+    marked_codes = [x["code"] for x in rows if x["uzi_mark"]]
+    dir_marked_codes = [x["code"] for x in rows if x["uzi_dir_mark"]]
+    meta = {
+        "rec_date": rec_date,
+        "codes": [x["code"] for x in rows],
+        "n": len(rows),
+        "evaluated": len(rows),
+        "failed": 0,
+        "marked": len(marked_codes),
+        "marked_codes": marked_codes,
+        "dir_marked": len(dir_marked_codes),
+        "dir_marked_codes": dir_marked_codes,
+        "generated_at": str(df["generated_at"].max())[:19],
+        "source": "duckdb.uzi_review",
+    }
+    rows.sort(key=lambda x: -(x.get("uzi_consensus") if x.get("uzi_consensus") is not None else -1))
+    return {"ok": True, "available": True, "meta": meta, "rows": rows}
+
+
 def uzi_evaluations(date=None) -> dict:
-    """读取 UZI 本地适配层产物（只读 JSON，不在服务端重算任何分数或共识）。"""
+    """读取 UZI 复核结果：**优先 DuckDB `uzi_review`，缺表或该日无数据时回退 JSON 产物**。
+
+    两条路径都只搬运产物字段，不在服务端重算任何分数、共识或标记。
+    """
     empty = {"ok": True, "available": False, "meta": {}, "rows": []}
+    db_result = _uzi_rows_from_db(date)
+    if db_result is not None:
+        return db_result
+
     if not _UZI_LATEST.exists() or not _UZI_META.exists():
         return {**empty, "reason": "尚未生成 UZI 复核结果，请先运行 "
-                                  "`python _uzi_local_eval.py --date <推荐日>`"}
+                                  "`python _uzi_local_eval.py --date <推荐日> --apply`"}
     try:
         meta = json.loads(_UZI_META.read_text(encoding="utf-8"))
         raw = json.loads(_UZI_LATEST.read_text(encoding="utf-8"))
